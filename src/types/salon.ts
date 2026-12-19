@@ -77,6 +77,7 @@ export interface ChangeRequest {
 export interface BookingRecord {
   id: string;
   reference: string;
+  ownerUid?: string;
   clientId: string;
   clientName: string;
   clientPhone: string;
@@ -98,6 +99,7 @@ export interface BookingRecord {
   depositAmount: number;
   notes: string;
   inspirationImage?: string;
+  unlockedAddress?: string;
   status: BookingStatus;
   declineReason?: string;
   changeRequest?: ChangeRequest;
@@ -140,6 +142,7 @@ export interface StudioSettings {
   addressAreaHint: string;
   instagramHandle: string;
   snapchatHandle: string;
+  studioPhone?: string;
   loyaltyTarget: number;
   loyaltyDiscountAmount: number;
   loyaltyRewardLabel: string;

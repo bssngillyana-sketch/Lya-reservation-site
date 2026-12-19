@@ -107,7 +107,7 @@ export function AdminCRMTab({
                 </h3>
                 <div className="mt-2 flex flex-wrap items-center gap-4 text-xs text-zinc-600">
                   <a
-                    href={`tel:${selected.phone.replace(/\s+/g, '')}`}
+                    href={`tel:${selected.phone.replace(/[^\d+]/g, '')}`}
                     className="inline-flex items-center gap-1.5 hover:text-zinc-900 underline-offset-4 hover:underline"
                   >
                     <Phone className="w-3.5 h-3.5 text-[#A95E76]" />

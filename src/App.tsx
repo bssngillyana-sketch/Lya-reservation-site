@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut, User } from 'firebase/auth';
 import { MotionConfig } from 'motion/react';
 import {
   Calendar,
   CalendarPlus,
   LayoutGrid,
+  LogIn,
   LogOut,
   Search,
   Shield,
@@ -12,7 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { SocialPillLinks } from './components/SocialLinks';
-import { CreateBookingInput, CreateReviewInput, SalonState } from './types/salon';
+import { BookingRecord, CreateBookingInput, CreateReviewInput, SalonState } from './types/salon';
 import { salonRepo } from './lib/repository';
 import { canReviewBooking, computeReviewStats, formatRatingFr, mergeReviews } from './lib/reviews';
 import {
@@ -26,6 +27,20 @@ import {
   updateReviewInFirestore,
   UserProfileRecord,
 } from './lib/firebase';
+import {
+  createStudioBookingInFirestore,
+  deleteStudioServiceFromFirestore,
+  pushInitialStudioCatalog,
+  saveStudioConfigToFirestore,
+  saveStudioServiceToFirestore,
+  StudioSlotRecord,
+  submitStudioBookingChangeRequestInFirestore,
+  subscribeStudioBookings,
+  subscribeStudioConfig,
+  subscribeStudioServices,
+  subscribeStudioSlots,
+  updateStudioBookingStatusInFirestore,
+} from './lib/studioSync';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -34,10 +49,14 @@ import { CatalogGalleryView } from './components/client/CatalogGalleryView';
 import { MyBookingsView } from './components/client/MyBookingsView';
 import { BookingTunnel } from './components/client/BookingTunnel';
 import { AdminDashboard } from './components/admin/AdminDashboard';
-import lyaGlassLogo from './assets/images/lya_glass_logo_1797628643735.jpg';
 
 type AppMode = 'client' | 'admin';
 type ClientTab = 'catalog' | 'appointments';
+type BookingPreset = { serviceId?: string; addonIds?: string[]; isModelRate?: boolean };
+type PendingIntent =
+  | { type: 'booking'; preset?: BookingPreset }
+  | { type: 'appointments' }
+  | null;
 
 export default function App() {
   const [state, setState] = useState<SalonState>(() => salonRepo.loadState());
@@ -52,9 +71,12 @@ export default function App() {
     () => state.clients[0]?.id ?? '',
   );
   const [bookingOpen, setBookingOpen] = useState(false);
-  const [bookingPreset, setBookingPreset] = useState<
-    { serviceId?: string; addonIds?: string[]; isModelRate?: boolean } | undefined
-  >(undefined);
+  const [bookingPreset, setBookingPreset] = useState<BookingPreset | undefined>(undefined);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authModalMessage, setAuthModalMessage] = useState<string | undefined>(undefined);
+  const [pendingIntent, setPendingIntent] = useState<PendingIntent>(null);
+  const [studioSlots, setStudioSlots] = useState<StudioSlotRecord[]>([]);
+  const [remoteBookings, setRemoteBookings] = useState<BookingRecord[]>([]);
   const [scrolled, setScrolled] = useState(false);
   const pendingProfileInfoRef = useRef<{
     displayName?: string;
@@ -78,6 +100,7 @@ export default function App() {
       setIsAdmin(false);
       setMode('client');
       setUserProfile(null);
+      setRemoteBookings([]);
       setAuthReady(true);
       return;
     }
@@ -107,6 +130,7 @@ export default function App() {
         setIsAdmin(false);
         setMode('client');
         setClientTab('catalog');
+        setRemoteBookings([]);
         setAuthReady(true);
         return;
       }
@@ -115,11 +139,105 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
-  // Real-time sync of verified reviews from Firestore when authenticated & verified
+  // Automatically close the sign-in modal and resume the visitor's action once verified
   useEffect(() => {
-    if (!authReady || !currentUser || !currentUser.emailVerified) return;
+    if (!currentUser || !currentUser.emailVerified) return;
+    setAuthModalOpen(false);
+    setAuthModalMessage(undefined);
+    if (!pendingIntent) return;
+    if (pendingIntent.type === 'booking') {
+      setBookingPreset(pendingIntent.preset);
+      setBookingOpen(true);
+    } else if (pendingIntent.type === 'appointments') {
+      setMode('client');
+      setClientTab('appointments');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    setPendingIntent(null);
+  }, [currentUser, pendingIntent]);
+
+  // Public real-time sync: services, public config (schedule/rules/addons/blocked), slots & visible reviews
+  useEffect(() => {
+    const unsubServices = subscribeStudioServices(
+      (remoteServices) => {
+        if (remoteServices.length === 0) return;
+        setState((prev) => {
+          const localImageById = new Map(prev.services.map((s) => [s.id, s.image]));
+          const merged = remoteServices.map((srv) => ({
+            ...srv,
+            image: localImageById.get(srv.id),
+          }));
+          const next = { ...prev, services: merged };
+          salonRepo.saveState(next);
+          return next;
+        });
+      },
+      () => {
+        // Keep cached/local catalog if offline
+      },
+    );
+
+    const unsubConfig = subscribeStudioConfig(
+      (config) => {
+        if (!config) return;
+        setState((prev) => {
+          const next: SalonState = {
+            ...prev,
+            settings: {
+              ...prev.settings,
+              brandName: config.brandName || prev.settings.brandName,
+              tagline: config.tagline ?? prev.settings.tagline,
+              heroHeadline: config.heroHeadline ?? prev.settings.heroHeadline,
+              heroSubheadline: config.heroSubheadline ?? prev.settings.heroSubheadline,
+              storyText: config.storyText ?? prev.settings.storyText,
+              collectionTitle: config.collectionTitle ?? prev.settings.collectionTitle,
+              collectionSubtitle: config.collectionSubtitle ?? prev.settings.collectionSubtitle,
+              announcement: config.announcement ?? prev.settings.announcement,
+              addressAreaHint: config.addressAreaHint || prev.settings.addressAreaHint,
+              instagramHandle: config.instagramHandle || prev.settings.instagramHandle,
+              snapchatHandle: config.snapchatHandle || prev.settings.snapchatHandle,
+              studioPhone: config.studioPhone ?? prev.settings.studioPhone,
+              loyaltyTarget: config.loyaltyTarget || prev.settings.loyaltyTarget,
+              loyaltyDiscountAmount:
+                config.loyaltyDiscountAmount ?? prev.settings.loyaltyDiscountAmount,
+              loyaltyRewardLabel: config.loyaltyRewardLabel || prev.settings.loyaltyRewardLabel,
+              slotIntervalMin: config.slotIntervalMin || prev.settings.slotIntervalMin,
+              categories: config.categories?.length ? config.categories : prev.settings.categories,
+              rules: { ...prev.settings.rules, ...config.rules },
+              weeklySchedule: config.weeklySchedule.length
+                ? config.weeklySchedule
+                : prev.settings.weeklySchedule,
+            },
+            blockedPeriods: config.blockedPeriods,
+            addons: config.addons.length ? config.addons : prev.addons,
+          };
+          salonRepo.saveState(next);
+          return next;
+        });
+      },
+      () => {
+        // Keep cached/local settings if offline
+      },
+    );
+
+    const unsubSlots = subscribeStudioSlots(
+      (slots) => setStudioSlots(slots),
+      () => {
+        // Keep existing slots if offline
+      },
+    );
+
+    return () => {
+      unsubServices();
+      unsubConfig();
+      unsubSlots();
+    };
+  }, []);
+
+  // Real-time sync of verified reviews (public visible reviews for everyone; all reviews for admin)
+  useEffect(() => {
     const unsubscribe = subscribeReviews(
-      { isAdmin, uid: currentUser.uid },
+      { isAdmin, uid: currentUser?.uid ?? '' },
       (remoteReviews) => {
         if (remoteReviews.length === 0) return;
         setState((prev) => {
@@ -130,7 +248,23 @@ export default function App() {
         });
       },
       () => {
-        // Keep cached/local reviews silently if offline or rules still propagating
+        // Keep cached/local reviews silently if offline
+      },
+    );
+    return unsubscribe;
+  }, [currentUser?.uid, isAdmin]);
+
+  // Real-time sync of bookings when signed in & verified (own bookings for clients, all for admin)
+  useEffect(() => {
+    if (!authReady || !currentUser || !currentUser.emailVerified) {
+      setRemoteBookings([]);
+      return;
+    }
+    const unsubscribe = subscribeStudioBookings(
+      { isAdmin, uid: currentUser.uid },
+      (list) => setRemoteBookings(list),
+      () => {
+        // Keep cached bookings if offline
       },
     );
     return unsubscribe;
@@ -145,24 +279,67 @@ export default function App() {
 
   const handleSignOut = async () => {
     setBookingOpen(false);
+    setAuthModalOpen(false);
+    setPendingIntent(null);
+    setRemoteBookings([]);
     setSearchQuery('');
     await signOut(auth);
   };
 
-  const handleOpenBooking = (preset?: {
-    serviceId?: string;
-    addonIds?: string[];
-    isModelRate?: boolean;
-  }) => {
+  const openSignInModal = (message: string, intent: PendingIntent = null) => {
+    setPendingIntent(intent);
+    setAuthModalMessage(message);
+    setAuthModalOpen(true);
+  };
+
+  const handleOpenBooking = (preset?: BookingPreset) => {
+    if (!currentUser || !currentUser.emailVerified) {
+      openSignInModal(
+        currentUser
+          ? 'Confirmez votre adresse e-mail pour finaliser votre réservation.'
+          : 'Connectez-vous ou créez votre compte pour réserver votre créneau.',
+        { type: 'booking', preset },
+      );
+      return;
+    }
     setBookingPreset(preset);
     setBookingOpen(true);
   };
 
-  const handleSubmitBooking = (input: CreateBookingInput) => {
+  const handleOpenAppointments = () => {
+    if (!currentUser || !currentUser.emailVerified) {
+      openSignInModal(
+        currentUser
+          ? 'Confirmez votre adresse e-mail pour consulter vos rendez-vous.'
+          : 'Connectez-vous pour retrouver vos rendez-vous et laisser un avis.',
+        { type: 'appointments' },
+      );
+      return;
+    }
+    setMode('client');
+    setClientTab('appointments');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleSubmitBooking = (input: CreateBookingInput): BookingRecord => {
     const { state: next, booking } = salonRepo.createBooking(state, input);
-    setState(next);
-    setActiveClientId(booking.clientId);
-    return booking;
+    const ownedBooking: BookingRecord = currentUser
+      ? { ...booking, ownerUid: currentUser.uid }
+      : booking;
+    const syncedState: SalonState = {
+      ...next,
+      bookings: next.bookings.map((b) => (b.id === booking.id ? ownedBooking : b)),
+    };
+    salonRepo.saveState(syncedState);
+    setState(syncedState);
+    setActiveClientId(ownedBooking.clientId);
+    if (currentUser?.emailVerified) {
+      setRemoteBookings((prev) => [ownedBooking, ...prev.filter((b) => b.id !== ownedBooking.id)]);
+      void createStudioBookingInFirestore(ownedBooking).catch((err) => {
+        console.warn('Unable to sync booking to Firestore:', err);
+      });
+    }
+    return ownedBooking;
   };
 
   const handleCreateReview = async (input: CreateReviewInput) => {
@@ -207,15 +384,79 @@ export default function App() {
     }
   };
 
-  const effectiveMode: AppMode = isAdmin ? mode : 'client';
-  const reviewStats = computeReviewStats(state.reviews);
-  const hasEligibleBooking = state.bookings.some(
-    (b) => b.clientId === activeClientId && canReviewBooking(b, state.reviews),
+  const mergedBookings = useMemo(() => {
+    const byId = new Map<string, BookingRecord>();
+    for (const b of state.bookings) {
+      byId.set(b.id, b);
+    }
+    for (const rb of remoteBookings) {
+      const local = byId.get(rb.id);
+      byId.set(rb.id, {
+        ...rb,
+        ...(local?.inspirationImage ? { inspirationImage: local.inspirationImage } : {}),
+      });
+    }
+    return Array.from(byId.values());
+  }, [state.bookings, remoteBookings]);
+
+  const bookingsForAvailability = useMemo(() => {
+    const byId = new Map<string, BookingRecord>();
+    for (const b of mergedBookings) {
+      byId.set(b.id, b);
+    }
+    for (const slot of studioSlots) {
+      if (byId.has(slot.bookingId)) continue;
+      byId.set(slot.bookingId, {
+        id: slot.bookingId,
+        reference: '',
+        clientId: '',
+        clientName: '',
+        clientPhone: '',
+        clientInstagram: '',
+        serviceId: '',
+        serviceName: '',
+        serviceCategory: '',
+        isModelRate: false,
+        addonIds: [],
+        addonNames: [],
+        date: slot.date,
+        startTime: slot.startTime,
+        endTime: slot.endTime,
+        totalDurationMin: slot.totalDurationMin,
+        subtotalPrice: 0,
+        discountApplied: 0,
+        loyaltyRewardUsed: false,
+        totalPrice: 0,
+        depositAmount: 0,
+        notes: '',
+        status: slot.status,
+        createdAt: '',
+        updatedAt: '',
+      });
+    }
+    return Array.from(byId.values());
+  }, [mergedBookings, studioSlots]);
+
+  const clientOwnedBookings = useMemo(
+    () =>
+      currentUser?.emailVerified
+        ? mergedBookings.filter((b) => b.ownerUid === currentUser.uid)
+        : [],
+    [mergedBookings, currentUser?.uid, currentUser?.emailVerified],
   );
 
+  const adminState = useMemo(
+    () => ({ ...state, bookings: mergedBookings }),
+    [state, mergedBookings],
+  );
+
+  const effectiveMode: AppMode = isAdmin ? mode : 'client';
+  const reviewStats = computeReviewStats(state.reviews);
+  const hasEligibleBooking = clientOwnedBookings.some((b) => canReviewBooking(b, state.reviews));
+
   const pendingBadgeCount = isAdmin
-    ? state.bookings.filter((b) => b.status === 'pending_deposit').length +
-      state.bookings.filter((b) => b.changeRequest?.status === 'open').length
+    ? mergedBookings.filter((b) => b.status === 'pending_deposit').length +
+      mergedBookings.filter((b) => b.changeRequest?.status === 'open').length
     : 0;
 
   const marqueeItems = [
@@ -225,50 +466,14 @@ export default function App() {
     state.settings.instagramHandle,
   ];
 
-  // 1. Minimal auth loading gate
-  if (!authReady) {
-    return (
-      <MotionConfig reducedMotion="user">
-        <div className="min-h-screen lya-frame-backdrop flex items-center justify-center p-6">
-          <div className="rounded-[28px] bg-white px-10 py-8 shadow-[0_22px_60px_-24px_rgba(128,48,82,0.22)] border border-white/80 flex flex-col items-center gap-3">
-            <img
-              src={lyaGlassLogo}
-              alt="lya"
-              className="w-[140px] h-auto object-contain mix-blend-multiply select-none pointer-events-none"
-            />
-            <span className="w-5 h-5 rounded-full border-2 border-[#EBCAD8] border-t-[#A95E76] animate-spin" />
-          </div>
-        </div>
-      </MotionConfig>
-    );
-  }
-
-  // 2. Authentication gate (signed out OR waiting for email verification)
-  if (!currentUser || !currentUser.emailVerified) {
-    return (
-      <MotionConfig reducedMotion="user">
-        <ErrorBoundary>
-          <AuthScreen
-            brandName={state.settings.brandName}
-            areaHint={state.settings.addressAreaHint}
-            reviews={state.reviews}
-            categories={state.settings.categories ?? []}
-            reviewSummary={
-              reviewStats.total > 0
-                ? { averageLabel: formatRatingFr(reviewStats.average), count: reviewStats.total }
-                : undefined
-            }
-            unverifiedUser={currentUser && !currentUser.emailVerified ? currentUser : null}
-            onVerificationConfirmed={handleVerificationConfirmed}
-            onPendingProfileInfo={(info) => {
-              pendingProfileInfoRef.current = info;
-            }}
-          />
-          <OfflineIndicator />
-        </ErrorBoundary>
-      </MotionConfig>
-    );
-  }
+  const syncConfig = (nextState: SalonState) => {
+    if (!isAdmin || !currentUser?.emailVerified) return;
+    void saveStudioConfigToFirestore(
+      nextState.settings,
+      nextState.blockedPeriods,
+      nextState.addons,
+    ).catch((err) => console.warn('Unable to sync studio config:', err));
+  };
 
   return (
     <MotionConfig reducedMotion="user">
@@ -335,7 +540,7 @@ export default function App() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => setClientTab('appointments')}
+                        onClick={handleOpenAppointments}
                         className={`px-3 py-1 rounded-full text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                           clientTab === 'appointments'
                             ? 'text-zinc-900 font-semibold underline underline-offset-4 decoration-[#D485A4]'
@@ -421,16 +626,33 @@ export default function App() {
                     </button>
                   )}
 
-                  <button
-                    type="button"
-                    onClick={() => void handleSignOut()}
-                    aria-label="Se déconnecter"
-                    title="Se déconnecter"
-                    className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full border border-black/10 bg-white text-zinc-600 hover:text-zinc-900 hover:bg-zinc-50 text-[11px] font-medium transition-colors cursor-pointer shrink-0"
-                  >
-                    <LogOut className="w-3.5 h-3.5" />
-                    <span className="hidden lg:inline">Déconnexion</span>
-                  </button>
+                  {currentUser && currentUser.emailVerified ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleSignOut()}
+                      aria-label="Se déconnecter"
+                      title="Se déconnecter"
+                      className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full border border-black/10 bg-white text-zinc-600 hover:text-zinc-900 hover:bg-zinc-50 text-[11px] font-medium transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      <span className="hidden lg:inline">Déconnexion</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openSignInModal(
+                          currentUser
+                            ? 'Confirmez votre adresse e-mail pour accéder à votre espace.'
+                            : 'Connectez-vous ou créez votre compte pour réserver.',
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-black/12 bg-white text-zinc-800 hover:bg-[#FCF3F7] hover:border-[#D9A7BA] text-[11px] font-medium transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                    >
+                      <LogIn className="w-3.5 h-3.5" />
+                      <span>{currentUser ? 'Vérifier' : 'Connexion'}</span>
+                    </button>
+                  )}
                 </div>
               </div>
             </header>
@@ -445,14 +667,12 @@ export default function App() {
                     addons={state.addons}
                     gallery={state.gallery}
                     reviews={state.reviews}
+                    bookings={bookingsForAvailability}
                     hasEligibleBooking={hasEligibleBooking}
                     searchQuery={searchQuery}
                     canEdit={isAdmin}
                     onClearSearch={() => setSearchQuery('')}
-                    onGoToLeaveReview={() => {
-                      setClientTab('appointments');
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
-                    }}
+                    onGoToLeaveReview={handleOpenAppointments}
                     onStartBooking={handleOpenBooking}
                     onUpdateHeroImage={(dataUrl) =>
                       setState(salonRepo.updateSettings(state, { heroImage: dataUrl }))
@@ -476,17 +696,33 @@ export default function App() {
                 ) : (
                   <MyBookingsView
                     settings={state.settings}
-                    clients={state.clients}
-                    bookings={state.bookings}
+                    bookings={clientOwnedBookings}
                     reviews={state.reviews}
-                    activeClientId={activeClientId}
-                    authorUid={currentUser.uid}
-                    onSelectClient={setActiveClientId}
-                    onSubmitChangeRequest={(bookingId, type, message) =>
-                      setState(
-                        salonRepo.submitChangeRequest(state, bookingId, type, message),
-                      )
+                    authorUid={currentUser?.uid}
+                    userDisplayName={
+                      userProfile?.displayName || currentUser?.displayName || undefined
                     }
+                    onSubmitChangeRequest={(bookingId, type, message) => {
+                      const next = salonRepo.submitChangeRequest(
+                        adminState,
+                        bookingId,
+                        type,
+                        message,
+                      );
+                      setState(next);
+                      const updated = next.bookings.find((b) => b.id === bookingId);
+                      if (updated?.changeRequest && currentUser?.emailVerified) {
+                        setRemoteBookings((prev) =>
+                          prev.map((b) => (b.id === bookingId ? updated : b)),
+                        );
+                        void submitStudioBookingChangeRequestInFirestore(
+                          bookingId,
+                          updated.changeRequest,
+                        ).catch((err) =>
+                          console.warn('Unable to sync change request:', err),
+                        );
+                      }
+                    }}
                     onCreateReview={handleCreateReview}
                     onUpdateReview={(reviewId, patch) => handleUpdateReview(reviewId, patch)}
                     onStartBooking={() => handleOpenBooking()}
@@ -494,25 +730,106 @@ export default function App() {
                 )
               ) : (
                 <AdminDashboard
-                  state={state}
+                  state={adminState}
                   onLock={() => void handleSignOut()}
-                  onValidateBooking={(id) => setState(salonRepo.validateBooking(state, id))}
-                  onDeclineBooking={(id, reason) =>
-                    setState(salonRepo.declineBooking(state, id, reason))
+                  onPublishCatalog={() =>
+                    pushInitialStudioCatalog(
+                      state.services,
+                      state.settings,
+                      state.blockedPeriods,
+                      state.addons,
+                    )
                   }
-                  onCompleteBooking={(id) => setState(salonRepo.completeBooking(state, id))}
-                  onResolveChangeRequest={(id, cancel) =>
-                    setState(salonRepo.resolveChangeRequest(state, id, cancel))
-                  }
-                  onUpdateSchedule={(schedule) =>
-                    setState(salonRepo.updateWeeklySchedule(state, schedule))
-                  }
-                  onAddBlock={(block) => setState(salonRepo.addBlockedPeriod(state, block))}
-                  onRemoveBlock={(id) => setState(salonRepo.removeBlockedPeriod(state, id))}
-                  onUpsertService={(srv) => setState(salonRepo.upsertService(state, srv))}
-                  onDeleteService={(id) => setState(salonRepo.deleteService(state, id))}
-                  onUpsertAddon={(addon) => setState(salonRepo.upsertAddon(state, addon))}
-                  onDeleteAddon={(id) => setState(salonRepo.deleteAddon(state, id))}
+                  onValidateBooking={(id) => {
+                    const next = salonRepo.validateBooking(adminState, id);
+                    setState(next);
+                    const updated = next.bookings.find((b) => b.id === id);
+                    if (updated) {
+                      setRemoteBookings((prev) => prev.map((b) => (b.id === id ? updated : b)));
+                      void updateStudioBookingStatusInFirestore(id, 'confirmed', {
+                        unlockedAddress: state.settings.secretAddress,
+                      }).catch((err) => console.warn('Unable to validate booking:', err));
+                    }
+                  }}
+                  onDeclineBooking={(id, reason) => {
+                    const next = salonRepo.declineBooking(adminState, id, reason);
+                    setState(next);
+                    const updated = next.bookings.find((b) => b.id === id);
+                    if (updated) {
+                      setRemoteBookings((prev) => prev.map((b) => (b.id === id ? updated : b)));
+                      void updateStudioBookingStatusInFirestore(id, 'declined', {
+                        declineReason: updated.declineReason,
+                      }).catch((err) => console.warn('Unable to decline booking:', err));
+                    }
+                  }}
+                  onCompleteBooking={(id) => {
+                    const next = salonRepo.completeBooking(adminState, id);
+                    setState(next);
+                    const updated = next.bookings.find((b) => b.id === id);
+                    if (updated) {
+                      setRemoteBookings((prev) => prev.map((b) => (b.id === id ? updated : b)));
+                      void updateStudioBookingStatusInFirestore(id, 'completed').catch((err) =>
+                        console.warn('Unable to complete booking:', err),
+                      );
+                    }
+                  }}
+                  onResolveChangeRequest={(id, cancel) => {
+                    const next = salonRepo.resolveChangeRequest(adminState, id, cancel);
+                    setState(next);
+                    const updated = next.bookings.find((b) => b.id === id);
+                    if (updated) {
+                      setRemoteBookings((prev) => prev.map((b) => (b.id === id ? updated : b)));
+                      void updateStudioBookingStatusInFirestore(id, updated.status, {
+                        changeRequest: updated.changeRequest,
+                        skipSlotUpdate: !cancel,
+                      }).catch((err) =>
+                        console.warn('Unable to resolve change request:', err),
+                      );
+                    }
+                  }}
+                  onUpdateSchedule={(schedule) => {
+                    const next = salonRepo.updateWeeklySchedule(state, schedule);
+                    setState(next);
+                    syncConfig(next);
+                  }}
+                  onAddBlock={(block) => {
+                    const next = salonRepo.addBlockedPeriod(state, block);
+                    setState(next);
+                    syncConfig(next);
+                  }}
+                  onRemoveBlock={(id) => {
+                    const next = salonRepo.removeBlockedPeriod(state, id);
+                    setState(next);
+                    syncConfig(next);
+                  }}
+                  onUpsertService={(srv) => {
+                    const next = salonRepo.upsertService(state, srv);
+                    setState(next);
+                    const saved = srv.id
+                      ? next.services.find((s) => s.id === srv.id)
+                      : next.services[next.services.length - 1];
+                    if (saved) {
+                      void saveStudioServiceToFirestore(saved).catch((err) =>
+                        console.warn('Unable to sync service:', err),
+                      );
+                    }
+                  }}
+                  onDeleteService={(id) => {
+                    setState(salonRepo.deleteService(state, id));
+                    void deleteStudioServiceFromFirestore(id).catch((err) =>
+                      console.warn('Unable to delete service:', err),
+                    );
+                  }}
+                  onUpsertAddon={(addon) => {
+                    const next = salonRepo.upsertAddon(state, addon);
+                    setState(next);
+                    syncConfig(next);
+                  }}
+                  onDeleteAddon={(id) => {
+                    const next = salonRepo.deleteAddon(state, id);
+                    setState(next);
+                    syncConfig(next);
+                  }}
                   onUpsertGalleryItem={(item) =>
                     setState(salonRepo.upsertGalleryItem(state, item))
                   }
@@ -522,9 +839,11 @@ export default function App() {
                   onUpdateClient={(clientId, patch) =>
                     setState(salonRepo.updateClient(state, clientId, patch))
                   }
-                  onUpdateSettings={(patch) =>
-                    setState(salonRepo.updateSettings(state, patch))
-                  }
+                  onUpdateSettings={(patch) => {
+                    const next = salonRepo.updateSettings(state, patch);
+                    setState(next);
+                    syncConfig(next);
+                  }}
                   onToggleReviewVisible={(reviewId, nextVisible) =>
                     void handleUpdateReview(reviewId, { visible: nextVisible })
                   }
@@ -585,7 +904,7 @@ export default function App() {
 
               <button
                 type="button"
-                onClick={() => setClientTab('appointments')}
+                onClick={handleOpenAppointments}
                 className={`flex items-center gap-1.5 px-3.5 py-2 rounded-full text-[11px] font-medium cursor-pointer transition-colors ${
                   clientTab === 'appointments'
                     ? 'bg-white text-zinc-900'
@@ -606,11 +925,11 @@ export default function App() {
             services={state.services}
             addons={state.addons}
             blockedPeriods={state.blockedPeriods}
-            bookings={state.bookings}
+            bookings={bookingsForAvailability}
             clients={state.clients}
             initialPreset={bookingPreset}
             defaultClient={{
-              name: userProfile?.displayName || currentUser.displayName || '',
+              name: userProfile?.displayName || currentUser?.displayName || '',
               phone: userProfile?.phone || '',
               instagram: userProfile?.instagram || '',
             }}
@@ -621,6 +940,30 @@ export default function App() {
               setClientTab('appointments');
             }}
           />
+
+          {/* Sign-in / Verification Modal (opens on booking, Mes RDV, or header Connexion) */}
+          {authModalOpen && (
+            <AuthScreen
+              isModal
+              contextMessage={authModalMessage}
+              onClose={() => {
+                setAuthModalOpen(false);
+                setPendingIntent(null);
+              }}
+              brandName={state.settings.brandName}
+              areaHint={state.settings.addressAreaHint}
+              reviewSummary={
+                reviewStats.total > 0
+                  ? { averageLabel: formatRatingFr(reviewStats.average), count: reviewStats.total }
+                  : undefined
+              }
+              unverifiedUser={currentUser && !currentUser.emailVerified ? currentUser : null}
+              onVerificationConfirmed={handleVerificationConfirmed}
+              onPendingProfileInfo={(info) => {
+                pendingProfileInfoRef.current = info;
+              }}
+            />
+          )}
 
           <OfflineIndicator />
         </div>

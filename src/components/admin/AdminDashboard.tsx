@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import {
   Calendar,
+  Check,
   CheckSquare,
+  CloudUpload,
   LogOut,
   Settings2,
   Star,
@@ -46,6 +48,7 @@ interface AdminDashboardProps {
   onReplyReview: (reviewId: string, reply: string) => void;
   onDeleteReview: (reviewId: string) => void;
   onResetDemoData: () => void;
+  onPublishCatalog?: () => Promise<void>;
 }
 
 type AdminTab = 'requests' | 'agenda' | 'catalog' | 'crm' | 'reviews';
@@ -72,8 +75,24 @@ export function AdminDashboard({
   onReplyReview,
   onDeleteReview,
   onResetDemoData,
+  onPublishCatalog,
 }: AdminDashboardProps) {
   const [tab, setTab] = useState<AdminTab>('requests');
+  const [syncing, setSyncing] = useState(false);
+  const [syncedOk, setSyncedOk] = useState(false);
+
+  const handlePublish = async () => {
+    if (!onPublishCatalog || syncing) return;
+    setSyncing(true);
+    setSyncedOk(false);
+    try {
+      await onPublishCatalog();
+      setSyncedOk(true);
+      setTimeout(() => setSyncedOk(false), 3000);
+    } finally {
+      setSyncing(false);
+    }
+  };
 
   const pendingCount = state.bookings.filter((b) => b.status === 'pending_deposit').length;
   const openChangesCount = state.bookings.filter(
@@ -95,14 +114,36 @@ export function AdminDashboard({
             Gestion du studio
           </h1>
         </div>
-        <button
-          type="button"
-          onClick={onLock}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-black/10 bg-white text-xs font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
-        >
-          <LogOut className="w-3.5 h-3.5" />
-          <span>Déconnexion</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {onPublishCatalog && (
+            <button
+              type="button"
+              disabled={syncing}
+              onClick={() => void handlePublish()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-[#EBCAD8] bg-[#FCF4F7] text-xs font-medium text-[#8F425D] hover:bg-[#F7E5EE] disabled:opacity-60 cursor-pointer transition-colors"
+            >
+              {syncedOk ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-[#1D6B42]" />
+                  <span className="text-[#1D6B42]">Catalogue publié</span>
+                </>
+              ) : (
+                <>
+                  <CloudUpload className="w-3.5 h-3.5" />
+                  <span>{syncing ? 'Synchronisation…' : 'Publier en ligne'}</span>
+                </>
+              )}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onLock}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-black/10 bg-white text-xs font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Déconnexion</span>
+          </button>
+        </div>
       </div>
 
       {/* Concise typographic stats strip */}

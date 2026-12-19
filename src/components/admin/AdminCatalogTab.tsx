@@ -1173,6 +1173,21 @@ export function AdminCatalogTab({
                 className="mt-1 w-full rounded-xl border border-black/12 px-3 py-2"
               />
             </label>
+            <label className="block sm:col-span-2">
+              <span className="font-medium text-zinc-700">
+                Téléphone SMS (pour le bouton « Envoyer par SMS » lors de l’acompte)
+              </span>
+              <input
+                type="tel"
+                placeholder="06 00 00 00 00"
+                value={settings.studioPhone ?? ''}
+                onChange={(e) => {
+                  onUpdateSettings({ studioPhone: e.target.value });
+                  notifySaved();
+                }}
+                className="mt-1 w-full rounded-xl border border-black/12 px-3 py-2"
+              />
+            </label>
           </div>
 
           <label className="block">

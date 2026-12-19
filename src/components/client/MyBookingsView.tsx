@@ -9,9 +9,7 @@ import {
   MessageSquare,
   PenLine,
   Star,
-  UserCheck,
 } from 'lucide-react';
-import { SocialPillLinks } from '../SocialLinks';
 import {
   BookingRecord,
   ClientCRM,
@@ -21,18 +19,24 @@ import {
 } from '../../types/salon';
 import { formatDateFr, formatDuration, formatPrice } from '../../lib/availability';
 import { canReviewBooking } from '../../lib/reviews';
+import {
+  computeClientLoyaltyPoints,
+  filterClientOwnedBookings,
+} from '../../lib/depositMessage';
 import { StatusBadge } from '../StatusBadge';
+import { DepositMessageActions } from './DepositMessageActions';
 import { ReviewModal } from './ReviewModal';
 import { StarRating } from './StarRating';
 
 interface MyBookingsViewProps {
   settings: StudioSettings;
-  clients: ClientCRM[];
+  clients?: ClientCRM[];
   bookings: BookingRecord[];
   reviews: ReviewRecord[];
-  activeClientId: string;
+  activeClientId?: string;
   authorUid?: string;
-  onSelectClient: (clientId: string) => void;
+  userDisplayName?: string;
+  onSelectClient?: (clientId: string) => void;
   onSubmitChangeRequest: (
     bookingId: string,
     type: 'reschedule' | 'cancel',
@@ -48,12 +52,10 @@ interface MyBookingsViewProps {
 
 export function MyBookingsView({
   settings,
-  clients,
   bookings,
   reviews,
-  activeClientId,
   authorUid,
-  onSelectClient,
+  userDisplayName,
   onSubmitChangeRequest,
   onCreateReview,
   onUpdateReview,
@@ -65,17 +67,13 @@ export function MyBookingsView({
   const [reviewingBooking, setReviewingBooking] = useState<BookingRecord | null>(null);
   const [reviewNotice, setReviewNotice] = useState<string | null>(null);
 
-  const activeClient = useMemo(
-    () => clients.find((c) => c.id === activeClientId) ?? clients[0] ?? null,
-    [clients, activeClientId],
+  const clientBookings = useMemo(
+    () =>
+      filterClientOwnedBookings(bookings, authorUid ?? '').sort((a, b) =>
+        `${b.date}T${b.startTime}`.localeCompare(`${a.date}T${a.startTime}`),
+      ),
+    [bookings, authorUid],
   );
-
-  const clientBookings = useMemo(() => {
-    if (!activeClient) return [];
-    return bookings
-      .filter((b) => b.clientId === activeClient.id)
-      .sort((a, b) => `${b.date}T${b.startTime}`.localeCompare(`${a.date}T${a.startTime}`));
-  }, [bookings, activeClient]);
 
   const upcomingBookings = useMemo(
     () =>
@@ -106,10 +104,12 @@ export function MyBookingsView({
     [reviewingBooking, reviews],
   );
 
-  const points = activeClient?.loyaltyPoints ?? 0;
+  const { points, completedCount, rewardUnlocked } = useMemo(
+    () => computeClientLoyaltyPoints(clientBookings, settings.loyaltyTarget),
+    [clientBookings, settings.loyaltyTarget],
+  );
   const target = settings.loyaltyTarget;
   const progressPct = Math.min(100, Math.round((points / Math.max(1, target)) * 100));
-  const rewardUnlocked = points >= target;
 
   const handleSendRequest = (bookingId: string) => {
     onSubmitChangeRequest(bookingId, requestType, requestMessage);
@@ -122,31 +122,12 @@ export function MyBookingsView({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pt-2">
         <div>
           <p className="text-[10px] uppercase tracking-[0.2em] text-[#A95E76] font-semibold">
-            Espace cliente
+            {userDisplayName ? `Espace cliente · ${userDisplayName}` : 'Espace cliente'}
           </p>
           <h1 className="font-display text-3xl sm:text-5xl text-zinc-900 mt-1">
             Mes rendez-vous
           </h1>
         </div>
-
-        {/* Demo profile switcher so user can test different client states */}
-        {clients.length > 0 && (
-          <label className="flex items-center gap-2 rounded-full bg-[#FCF8FA] border border-black/10 px-3.5 py-2 text-xs">
-            <UserCheck className="w-3.5 h-3.5 text-[#A95E76] shrink-0" />
-            <span className="text-zinc-500 whitespace-nowrap">Fiche démo :</span>
-            <select
-              value={activeClient?.id ?? ''}
-              onChange={(e) => onSelectClient(e.target.value)}
-              className="bg-transparent font-medium text-zinc-900 focus:outline-none cursor-pointer"
-            >
-              {clients.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
       </div>
 
       {/* Fidélité Card */}
@@ -172,8 +153,7 @@ export function MyBookingsView({
             <span className="font-display text-4xl text-zinc-900 leading-none">{points}</span>
             <span className="text-sm text-zinc-500"> / {target}</span>
             <p className="text-[11px] text-zinc-500 mt-1">
-              {activeClient?.completedVisits ?? 0} visite
-              {(activeClient?.completedVisits ?? 0) > 1 ? 's' : ''} au total
+              {completedCount} visite{completedCount > 1 ? 's' : ''} au total
             </p>
           </div>
         </div>
@@ -220,7 +200,11 @@ export function MyBookingsView({
 
         {upcomingBookings.length === 0 ? (
           <div className="rounded-[24px] border border-dashed border-black/15 p-8 text-center">
-            <p className="text-sm text-zinc-600">Aucun rendez-vous prévu pour le moment.</p>
+            <p className="text-sm text-zinc-600">
+              {clientBookings.length === 0
+                ? 'Vous n’avez pas encore de rendez-vous.'
+                : 'Aucun rendez-vous prévu pour le moment.'}
+            </p>
             <button
               type="button"
               onClick={onStartBooking}
@@ -310,7 +294,7 @@ export function MyBookingsView({
                         </p>
                         <p className="text-zinc-600 mt-0.5 leading-relaxed">
                           {isConfirmed
-                            ? settings.secretAddress
+                            ? bk.unlockedAddress || settings.secretAddress
                             : `${settings.addressAreaHint} — envoyée après validation de l’acompte.`}
                         </p>
                       </div>
@@ -318,16 +302,12 @@ export function MyBookingsView({
                   </div>
 
                   {!isConfirmed && (
-                    <div className="rounded-2xl bg-[#FDF3E3]/70 border border-[#EED6AC] p-3.5 text-xs text-[#70460B] leading-relaxed space-y-2.5">
+                    <div className="rounded-2xl bg-[#FDF3E3]/70 border border-[#EED6AC] p-3.5 sm:p-4 text-xs text-[#70460B] leading-relaxed space-y-3">
                       <p>
                         <strong>Rappel acompte ({formatPrice(bk.depositAmount)}) :</strong>{' '}
                         {settings.rules.depositInstructions}
                       </p>
-                      <SocialPillLinks
-                        instagramHandle={settings.instagramHandle}
-                        snapchatHandle={settings.snapchatHandle}
-                        className="justify-start"
-                      />
+                      <DepositMessageActions booking={bk} settings={settings} compact />
                     </div>
                   )}
 
@@ -451,7 +431,7 @@ export function MyBookingsView({
         )}
 
         {historyBookings.length === 0 ? (
-          <p className="text-xs text-zinc-500">Aucune pose terminée ou archivée pour cette fiche.</p>
+          <p className="text-xs text-zinc-500">Aucune pose terminée ou archivée pour le moment.</p>
         ) : (
           <div className="rounded-[24px] border border-black/8 bg-white divide-y divide-black/6 overflow-hidden">
             {historyBookings.map((bk) => {

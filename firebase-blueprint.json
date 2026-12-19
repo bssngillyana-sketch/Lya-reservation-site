@@ -559,6 +559,105 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "StudioService": {
+      "title": "StudioService",
+      "description": "Prestation publique synchronisée en temps réel entre l'admin Art by Lya et les clientes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "description": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "durationMin": { "type": "number" },
+        "price": { "type": "number" },
+        "modelModeEnabled": { "type": "boolean" },
+        "modelPrice": { "type": "number" },
+        "isModelOnly": { "type": "boolean" },
+        "visible": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "category", "description", "durationMin", "price", "modelModeEnabled", "visible", "updatedAt"]
+    },
+    "StudioConfig": {
+      "title": "StudioConfig",
+      "description": "Configuration publique du studio (horaires, règles d'acompte, créneaux bloqués, fidélité, suppléments) sans adresse secrète ni mot de passe.",
+      "type": "object",
+      "properties": {
+        "brandName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "tagline": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "heroHeadline": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "heroSubheadline": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "announcement": { "type": "string", "minLength": 0, "maxLength": 200 },
+        "addressAreaHint": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "instagramHandle": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "snapchatHandle": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "studioPhone": { "type": "string", "minLength": 0, "maxLength": 30 },
+        "loyaltyTarget": { "type": "number" },
+        "loyaltyDiscountAmount": { "type": "number" },
+        "loyaltyRewardLabel": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "slotIntervalMin": { "type": "number" },
+        "categories": { "type": "array" },
+        "rules": { "type": "object" },
+        "weeklySchedule": { "type": "array" },
+        "blockedPeriods": { "type": "array" },
+        "addons": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["brandName", "addressAreaHint", "instagramHandle", "snapchatHandle", "loyaltyTarget", "loyaltyDiscountAmount", "loyaltyRewardLabel", "slotIntervalMin", "rules", "weeklySchedule", "blockedPeriods", "addons", "updatedAt"]
+    },
+    "StudioBooking": {
+      "title": "StudioBooking",
+      "description": "Demande de réservation réelle liée au compte vérifié de la cliente (données privées isolées).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reference": { "type": "string", "minLength": 3, "maxLength": 24 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "clientPhone": { "type": "string", "minLength": 0, "maxLength": 30 },
+        "clientInstagram": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "serviceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "serviceName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "serviceCategory": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "isModelRate": { "type": "boolean" },
+        "addonIds": { "type": "array" },
+        "addonNames": { "type": "array" },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "startTime": { "type": "string", "minLength": 5, "maxLength": 5, "pattern": "^\\d{2}:\\d{2}$" },
+        "endTime": { "type": "string", "minLength": 5, "maxLength": 5, "pattern": "^\\d{2}:\\d{2}$" },
+        "totalDurationMin": { "type": "number" },
+        "subtotalPrice": { "type": "number" },
+        "discountApplied": { "type": "number" },
+        "loyaltyRewardUsed": { "type": "boolean" },
+        "totalPrice": { "type": "number" },
+        "depositAmount": { "type": "number" },
+        "notes": { "type": "string", "minLength": 0, "maxLength": 400 },
+        "unlockedAddress": { "type": "string", "minLength": 0, "maxLength": 240 },
+        "status": { "type": "string", "enum": ["pending_deposit", "confirmed", "completed", "declined", "cancelled"] },
+        "declineReason": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "changeRequest": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "reference", "ownerUid", "clientId", "clientName", "clientPhone", "clientInstagram", "serviceId", "serviceName", "serviceCategory", "isModelRate", "addonIds", "addonNames", "date", "startTime", "endTime", "totalDurationMin", "subtotalPrice", "discountApplied", "loyaltyRewardUsed", "totalPrice", "depositAmount", "notes", "status", "createdAt", "updatedAt"]
+    },
+    "StudioSlot": {
+      "title": "StudioSlot",
+      "description": "Créneau réservé anonymisé (aucune donnée personnelle) synchronisé atomiquement avec studio_bookings.",
+      "type": "object",
+      "properties": {
+        "bookingId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "startTime": { "type": "string", "minLength": 5, "maxLength": 5, "pattern": "^\\d{2}:\\d{2}$" },
+        "endTime": { "type": "string", "minLength": 5, "maxLength": 5, "pattern": "^\\d{2}:\\d{2}$" },
+        "totalDurationMin": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending_deposit", "confirmed", "completed", "declined", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["bookingId", "date", "startTime", "endTime", "totalDurationMin", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -593,6 +692,22 @@
     "/reviews/{reviewId}": {
       "schema": { "$ref": "#/entities/Review" },
       "description": "Avis clients vérifiés publiés après une prestation terminée (sans PII)"
+    },
+    "/studio_services/{serviceId}": {
+      "schema": { "$ref": "#/entities/StudioService" },
+      "description": "Prestations du catalogue Art by Lya synchronisées en temps réel"
+    },
+    "/studio_config/{configId}": {
+      "schema": { "$ref": "#/entities/StudioConfig" },
+      "description": "Horaires, suppléments et paramètres publics du studio Art by Lya"
+    },
+    "/studio_bookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/StudioBooking" },
+      "description": "Réservations réelles privées isolées par propriétaire ou administratrice"
+    },
+    "/studio_slots/{slotId}": {
+      "schema": { "$ref": "#/entities/StudioSlot" },
+      "description": "Créneaux occupés anonymisés pour calculer les disponibilités réelles"
     }
   }
 }

@@ -1,17 +1,28 @@
 import { Instagram } from 'lucide-react';
 
+function sanitizeSocialHandle(handle: string, fallback: string): string {
+  const cleaned = handle
+    .trim()
+    .replace(/^@+/, '')
+    .replace(/[^a-zA-Z0-9._-]/g, '');
+  return cleaned || fallback;
+}
+
 export function buildInstagramUrl(handle: string): string {
-  const clean = handle.trim().replace(/^@+/, '') || 'artbylyas';
-  return `https://www.instagram.com/${clean}/`;
+  const clean = sanitizeSocialHandle(handle, 'artbylyas');
+  return `https://www.instagram.com/${encodeURIComponent(clean)}/`;
 }
 
 export function buildSnapchatUrl(handle: string): string {
-  const clean = handle.trim().replace(/^@+/, '') || 'illyana.bssng';
-  return `https://www.snapchat.com/add/${clean}`;
+  const clean = sanitizeSocialHandle(handle, 'illyana.bssng');
+  return `https://www.snapchat.com/add/${encodeURIComponent(clean)}`;
 }
 
 export function formatHandle(handle: string): string {
-  const clean = handle.trim().replace(/^@+/, '');
+  const clean = handle
+    .trim()
+    .replace(/^@+/, '')
+    .replace(/[^a-zA-Z0-9._-]/g, '');
   return clean ? `@${clean}` : '';
 }
 

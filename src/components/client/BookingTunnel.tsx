@@ -10,16 +10,9 @@ import {
   Clock,
   Copy,
   Gift,
-  Instagram,
   X,
 } from 'lucide-react';
-import {
-  buildInstagramUrl,
-  buildSnapchatUrl,
-  formatHandle,
-  SnapchatIcon,
-  SocialPillLinks,
-} from '../SocialLinks';
+import { DepositMessageActions } from './DepositMessageActions';
 import {
   AddonOption,
   BlockedPeriod,
@@ -1015,14 +1008,14 @@ export function BookingTunnel({
                     </div>
                   </div>
 
-                  <div className="rounded-2xl border border-[#EBCAD8] bg-[#FCF4F7] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="rounded-2xl border border-[#EBCAD8] bg-[#FCF4F7] p-4 space-y-3 text-left">
                     <p className="text-xs text-zinc-700 font-medium">
                       Écrivez à Lya pour confirmer votre créneau :
                     </p>
-                    <SocialPillLinks
-                      instagramHandle={settings.instagramHandle}
-                      snapchatHandle={settings.snapchatHandle}
-                      className="sm:justify-end"
+                    <DepositMessageActions
+                      booking={createdBooking}
+                      settings={settings}
+                      compact
                     />
                   </div>
 
@@ -1159,27 +1152,7 @@ export function BookingTunnel({
                 </p>
               </div>
 
-              <div className="space-y-2.5 pt-1">
-                <a
-                  href={buildInstagramUrl(settings.instagramHandle)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="w-full py-3 px-4 rounded-full bg-gradient-to-r from-[#C86B92] to-[#A95E76] hover:opacity-95 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 shadow-sm transition-opacity"
-                >
-                  <Instagram className="w-4 h-4 shrink-0" />
-                  <span>Aller sur Instagram ({formatHandle(settings.instagramHandle)})</span>
-                </a>
-
-                <a
-                  href={buildSnapchatUrl(settings.snapchatHandle)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="w-full py-3 px-4 rounded-full bg-[#FFFC00] hover:bg-[#F5F200] text-zinc-950 text-xs font-semibold inline-flex items-center justify-center gap-2 border border-black/10 shadow-xs transition-colors"
-                >
-                  <SnapchatIcon className="w-4 h-4 shrink-0" />
-                  <span>Aller sur Snapchat ({formatHandle(settings.snapchatHandle)})</span>
-                </a>
-              </div>
+              <DepositMessageActions booking={createdBooking} settings={settings} />
 
               <button
                 type="button"

@@ -259,7 +259,15 @@ export class LocalStorageSalonRepository implements SalonRepository {
     const nextState: SalonState = {
       ...state,
       bookings: state.bookings.map((b) =>
-        b.id === bookingId ? { ...b, status: 'confirmed', declineReason: undefined, updatedAt: nowISO } : b,
+        b.id === bookingId
+          ? {
+              ...b,
+              status: 'confirmed',
+              unlockedAddress: state.settings.secretAddress,
+              declineReason: undefined,
+              updatedAt: nowISO,
+            }
+          : b,
       ),
     };
     this.saveState(nextState);

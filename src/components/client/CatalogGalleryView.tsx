@@ -14,6 +14,7 @@ import {
 import { SocialPillLinks } from '../SocialLinks';
 import {
   AddonOption,
+  BookingRecord,
   GalleryItem,
   NAIL_CATEGORIES,
   NailCategory,
@@ -22,6 +23,20 @@ import {
   StudioSettings,
 } from '../../types/salon';
 import { formatDuration, formatPrice } from '../../lib/availability';
+import {
+  CATALOG_SORT_OPTIONS,
+  CatalogSortOption,
+  computeServicePopularityCounts,
+  countServicesForDurationRange,
+  countServicesForPriceRange,
+  DURATION_FILTER_OPTIONS,
+  DurationRangeFilter,
+  filterCatalogServices,
+  hasActiveCatalogFilter,
+  PRICE_FILTER_OPTIONS,
+  PriceRangeFilter,
+  sortCatalogServices,
+} from '../../lib/catalogFilters';
 import { computeReviewStats, formatRatingFr } from '../../lib/reviews';
 import { UploadSlot } from '../UploadSlot';
 import { ReviewsSection } from './ReviewsSection';
@@ -35,6 +50,7 @@ interface CatalogGalleryViewProps {
   addons: AddonOption[];
   gallery: GalleryItem[];
   reviews: ReviewRecord[];
+  bookings?: BookingRecord[];
   hasEligibleBooking?: boolean;
   searchQuery?: string;
   canEdit?: boolean;
@@ -59,6 +75,7 @@ export function CatalogGalleryView({
   addons,
   gallery,
   reviews,
+  bookings = [],
   hasEligibleBooking = false,
   searchQuery = '',
   canEdit = false,
@@ -71,6 +88,9 @@ export function CatalogGalleryView({
   onUpdateServiceImage,
 }: CatalogGalleryViewProps) {
   const [selectedCategory, setSelectedCategory] = useState<'Toutes' | NailCategory>('Toutes');
+  const [priceRange, setPriceRange] = useState<PriceRangeFilter>('all');
+  const [durationRange, setDurationRange] = useState<DurationRangeFilter>('all');
+  const [sortOption, setSortOption] = useState<CatalogSortOption>('popular');
   const [showRulesDetail, setShowRulesDetail] = useState(false);
   const galleryScrollRef = useRef<HTMLDivElement>(null);
 
@@ -105,20 +125,40 @@ export function CatalogGalleryView({
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
-  const visibleServices = useMemo(
-    () =>
-      services.filter((s) => {
-        if (!s.visible) return false;
-        if (selectedCategory !== 'Toutes' && s.category !== selectedCategory) return false;
-        if (!normalizedQuery) return true;
-        return (
-          s.name.toLowerCase().includes(normalizedQuery) ||
-          s.category.toLowerCase().includes(normalizedQuery) ||
-          s.description.toLowerCase().includes(normalizedQuery)
-        );
-      }),
-    [services, selectedCategory, normalizedQuery],
+  const totalVisibleServices = useMemo(
+    () => services.filter((s) => s.visible).length,
+    [services],
   );
+
+  const filterCriteria = useMemo(
+    () => ({
+      category: selectedCategory,
+      searchQuery,
+      priceRange,
+      durationRange,
+    }),
+    [selectedCategory, searchQuery, priceRange, durationRange],
+  );
+
+  const popularityCounts = useMemo(
+    () => computeServicePopularityCounts(reviews, bookings),
+    [reviews, bookings],
+  );
+
+  const visibleServices = useMemo(
+    () => sortCatalogServices(filterCatalogServices(services, filterCriteria), sortOption, popularityCounts),
+    [services, filterCriteria, sortOption, popularityCounts],
+  );
+
+  const isFiltered = hasActiveCatalogFilter(filterCriteria);
+
+  const handleResetFilters = () => {
+    setSelectedCategory('Toutes');
+    setPriceRange('all');
+    setDurationRange('all');
+    setSortOption('popular');
+    onClearSearch?.();
+  };
 
   const visibleGallery = useMemo(
     () =>
@@ -168,7 +208,7 @@ export function CatalogGalleryView({
         <img
           src={lyaGlassLogo}
           alt="lya"
-          className="w-[210px] sm:w-[280px] h-auto object-contain mix-blend-multiply select-none pointer-events-none"
+          className="w-[210px] sm:w-[280px] h-auto object-contain mix-blend-multiply brightness-[1.06] contrast-[1.05] select-none pointer-events-none"
         />
         <p className="mt-1 text-xs sm:text-sm text-zinc-600 leading-relaxed max-w-md px-2">
           {settings.storyText ||
@@ -578,7 +618,7 @@ export function CatalogGalleryView({
       </section>
 
       {/* 4. CLIO BESTSELLERS-STYLE PRESTATIONS SECTION */}
-      <section id="prestations" className="scroll-mt-24 space-y-6">
+      <section id="prestations" className="scroll-mt-24 space-y-5">
         <div className="flex items-center justify-between gap-4">
           <h2 className="font-clio text-2xl sm:text-[34px] uppercase tracking-[0.14em] text-zinc-900 leading-none font-normal">
             Prestations
@@ -586,29 +626,152 @@ export function CatalogGalleryView({
           <button
             type="button"
             onClick={() => {
-              setSelectedCategory('Toutes');
+              handleResetFilters();
               onStartBooking();
             }}
-            className="px-4 py-1.5 rounded-full bg-[#F5CFE1] text-[#6E3B50] text-[11px] font-medium hover:bg-[#EFC0D6] transition-colors cursor-pointer"
+            className="px-4 py-1.5 rounded-full bg-[#F5CFE1] text-[#6E3B50] text-[11px] font-medium hover:bg-[#EFC0D6] transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             réserver
           </button>
         </div>
 
+        {/* Price range & duration filter toolbar */}
+        <div className="rounded-2xl bg-[#FCF9FA] border border-[#EFE0E7] p-3.5 sm:p-4 space-y-3">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 lg:gap-5">
+            {/* Price Range */}
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2 min-w-0">
+              <span className="text-[11px] font-medium text-zinc-500 whitespace-nowrap shrink-0 sm:w-14">
+                Budget
+              </span>
+              <div
+                role="group"
+                aria-label="Filtrer par fourchette de prix"
+                className="no-scrollbar flex items-center gap-1 overflow-x-auto rounded-xl bg-white p-1 border border-black/8"
+              >
+                {PRICE_FILTER_OPTIONS.map((opt) => {
+                  const active = priceRange === opt.value;
+                  const count = countServicesForPriceRange(
+                    services,
+                    { category: selectedCategory, searchQuery, durationRange },
+                    opt.value,
+                  );
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setPriceRange(opt.value)}
+                      className={`px-3 py-1.5 min-h-[36px] sm:min-h-[32px] rounded-lg text-xs whitespace-nowrap shrink-0 transition-colors cursor-pointer tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D485A4] ${
+                        active
+                          ? 'bg-[#F3C8DB] text-zinc-900 font-medium'
+                          : count === 0
+                          ? 'text-zinc-400 hover:text-zinc-700 hover:bg-[#FCF4F7]'
+                          : 'text-zinc-600 hover:text-zinc-900 hover:bg-[#FCF4F7]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Duration Range */}
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2 min-w-0">
+              <span className="text-[11px] font-medium text-zinc-500 whitespace-nowrap shrink-0 sm:w-12">
+                Durée
+              </span>
+              <div
+                role="group"
+                aria-label="Filtrer par durée"
+                className="no-scrollbar flex items-center gap-1 overflow-x-auto rounded-xl bg-white p-1 border border-black/8"
+              >
+                {DURATION_FILTER_OPTIONS.map((opt) => {
+                  const active = durationRange === opt.value;
+                  const count = countServicesForDurationRange(
+                    services,
+                    { category: selectedCategory, searchQuery, priceRange },
+                    opt.value,
+                  );
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setDurationRange(opt.value)}
+                      className={`px-3 py-1.5 min-h-[36px] sm:min-h-[32px] rounded-lg text-xs whitespace-nowrap shrink-0 transition-colors cursor-pointer tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D485A4] ${
+                        active
+                          ? 'bg-[#F3C8DB] text-zinc-900 font-medium'
+                          : count === 0
+                          ? 'text-zinc-400 hover:text-zinc-700 hover:bg-[#FCF4F7]'
+                          : 'text-zinc-600 hover:text-zinc-900 hover:bg-[#FCF4F7]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2.5 border-t border-black/6 text-[11px] text-zinc-500">
+            <span className="tabular-nums">
+              {isFiltered ? (
+                <>
+                  <strong className="font-semibold text-zinc-900">{visibleServices.length}</strong>{' '}
+                  sur {totalVisibleServices} prestation{totalVisibleServices > 1 ? 's' : ''}
+                  {selectedCategory !== 'Toutes' ? ` · ${selectedCategory}` : ''}
+                </>
+              ) : (
+                <>
+                  {totalVisibleServices} prestation{totalVisibleServices > 1 ? 's' : ''} disponible
+                  {totalVisibleServices > 1 ? 's' : ''}
+                </>
+              )}
+            </span>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                <span className="text-zinc-500">Trier</span>
+                <select
+                  aria-label="Trier les prestations"
+                  value={sortOption}
+                  onChange={(e) => setSortOption(e.target.value as CatalogSortOption)}
+                  className="rounded-lg border border-black/10 bg-white px-2.5 py-1.5 min-h-[34px] sm:min-h-[30px] text-xs font-medium text-zinc-800 focus:outline-none focus:border-[#D485A4] focus:ring-2 focus:ring-[#D485A4]/20 cursor-pointer"
+                >
+                  {CATALOG_SORT_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              {isFiltered && (
+                <button
+                  type="button"
+                  onClick={handleResetFilters}
+                  className="font-medium text-[#A95E76] hover:underline cursor-pointer whitespace-nowrap"
+                >
+                  Réinitialiser les filtres
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
         {visibleServices.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-black/15 py-10 px-6 text-center space-y-2">
             <p className="text-xs text-zinc-500">
-              Aucune prestation ne correspond à ce filtre.
+              Aucune prestation ne correspond à ces critères de catégorie, budget ou durée.
             </p>
             <button
               type="button"
-              onClick={() => {
-                setSelectedCategory('Toutes');
-                onClearSearch?.();
-              }}
+              onClick={handleResetFilters}
               className="text-xs font-medium text-[#A95E76] hover:underline cursor-pointer"
             >
-              Afficher toutes les prestations
+              Réinitialiser les filtres
             </button>
           </div>
         ) : (

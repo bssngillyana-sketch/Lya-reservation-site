@@ -30,7 +30,7 @@ service cloud.firestore {
 
     function isAdmin() {
       return isVerifiedUser() && (
-        request.auth.token.email == 'bssngillyana@gmail.com' ||
+        (request.auth.token.email is string && request.auth.token.email == 'bssngillyana@gmail.com') ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
@@ -224,6 +224,144 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidStudioBookingStatus(s) {
+      return s in ['pending_deposit', 'confirmed', 'completed', 'declined', 'cancelled'];
+    }
+
+    function isValidStudioService(data, serviceId) {
+      return data.keys().hasAll([
+          'id', 'name', 'category', 'description', 'durationMin',
+          'price', 'modelModeEnabled', 'visible', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'category', 'description', 'durationMin',
+          'price', 'modelModeEnabled', 'modelPrice', 'isModelOnly',
+          'visible', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == serviceId &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+        data.description is string && data.description.size() <= 500 &&
+        data.durationMin is number && data.durationMin >= 10 && data.durationMin <= 480 &&
+        data.price is number && data.price >= 0 && data.price <= 2000 &&
+        data.modelModeEnabled is bool &&
+        (!('modelPrice' in data) || (data.modelPrice is number && data.modelPrice >= 0 && data.modelPrice <= 2000)) &&
+        (!('isModelOnly' in data) || data.isModelOnly is bool) &&
+        data.visible is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStudioConfig(data) {
+      return data.keys().hasAll([
+          'brandName', 'addressAreaHint', 'instagramHandle', 'snapchatHandle',
+          'loyaltyTarget', 'loyaltyDiscountAmount', 'loyaltyRewardLabel',
+          'slotIntervalMin', 'rules', 'weeklySchedule', 'blockedPeriods',
+          'addons', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'brandName', 'tagline', 'heroHeadline', 'heroSubheadline',
+          'storyText', 'collectionTitle', 'collectionSubtitle', 'announcement',
+          'addressAreaHint', 'instagramHandle', 'snapchatHandle', 'studioPhone',
+          'loyaltyTarget', 'loyaltyDiscountAmount', 'loyaltyRewardLabel',
+          'slotIntervalMin', 'categories', 'rules', 'weeklySchedule',
+          'blockedPeriods', 'addons', 'updatedAt'
+        ]) &&
+        data.brandName is string && data.brandName.size() >= 1 && data.brandName.size() <= 80 &&
+        (!('tagline' in data) || (data.tagline is string && data.tagline.size() <= 160)) &&
+        (!('heroHeadline' in data) || (data.heroHeadline is string && data.heroHeadline.size() <= 160)) &&
+        (!('heroSubheadline' in data) || (data.heroSubheadline is string && data.heroSubheadline.size() <= 300)) &&
+        (!('storyText' in data) || (data.storyText is string && data.storyText.size() <= 400)) &&
+        (!('collectionTitle' in data) || (data.collectionTitle is string && data.collectionTitle.size() <= 120)) &&
+        (!('collectionSubtitle' in data) || (data.collectionSubtitle is string && data.collectionSubtitle.size() <= 120)) &&
+        (!('announcement' in data) || (data.announcement is string && data.announcement.size() <= 200)) &&
+        data.addressAreaHint is string && data.addressAreaHint.size() <= 120 &&
+        data.instagramHandle is string && data.instagramHandle.size() <= 80 &&
+        data.snapchatHandle is string && data.snapchatHandle.size() <= 80 &&
+        (!('studioPhone' in data) || (data.studioPhone is string && data.studioPhone.size() <= 30)) &&
+        data.loyaltyTarget is number && data.loyaltyTarget >= 1 && data.loyaltyTarget <= 50 &&
+        data.loyaltyDiscountAmount is number && data.loyaltyDiscountAmount >= 0 && data.loyaltyDiscountAmount <= 500 &&
+        data.loyaltyRewardLabel is string && data.loyaltyRewardLabel.size() <= 160 &&
+        data.slotIntervalMin is number && data.slotIntervalMin >= 5 && data.slotIntervalMin <= 120 &&
+        (!('categories' in data) || (data.categories is list && data.categories.size() <= 20 && (data.categories.size() == 0 || data.categories[0] is string))) &&
+        data.rules is map &&
+        data.weeklySchedule is list && data.weeklySchedule.size() <= 7 && (data.weeklySchedule.size() == 0 || data.weeklySchedule[0] is map) &&
+        data.blockedPeriods is list && data.blockedPeriods.size() <= 80 && (data.blockedPeriods.size() == 0 || data.blockedPeriods[0] is map) &&
+        data.addons is list && data.addons.size() <= 40 && (data.addons.size() == 0 || data.addons[0] is map) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStudioBooking(data, bookingId) {
+      return data.keys().hasAll([
+          'id', 'reference', 'ownerUid', 'clientId', 'clientName',
+          'clientPhone', 'clientInstagram', 'serviceId', 'serviceName',
+          'serviceCategory', 'isModelRate', 'addonIds', 'addonNames',
+          'date', 'startTime', 'endTime', 'totalDurationMin',
+          'subtotalPrice', 'discountApplied', 'loyaltyRewardUsed',
+          'totalPrice', 'depositAmount', 'notes', 'status',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'reference', 'ownerUid', 'clientId', 'clientName',
+          'clientPhone', 'clientInstagram', 'serviceId', 'serviceName',
+          'serviceCategory', 'isModelRate', 'addonIds', 'addonNames',
+          'date', 'startTime', 'endTime', 'totalDurationMin',
+          'subtotalPrice', 'discountApplied', 'loyaltyRewardUsed',
+          'totalPrice', 'depositAmount', 'notes', 'unlockedAddress',
+          'status', 'declineReason', 'changeRequest', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == bookingId &&
+        data.reference is string && data.reference.size() >= 3 && data.reference.size() <= 24 &&
+        isValidId(data.ownerUid) &&
+        isValidId(data.clientId) &&
+        data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 100 &&
+        data.clientPhone is string && data.clientPhone.size() <= 30 &&
+        data.clientInstagram is string && data.clientInstagram.size() <= 80 &&
+        isValidId(data.serviceId) &&
+        data.serviceName is string && data.serviceName.size() >= 1 && data.serviceName.size() <= 120 &&
+        data.serviceCategory is string && data.serviceCategory.size() >= 1 && data.serviceCategory.size() <= 60 &&
+        data.isModelRate is bool &&
+        data.addonIds is list && data.addonIds.size() <= 20 && (data.addonIds.size() == 0 || data.addonIds[0] is string) &&
+        data.addonNames is list && data.addonNames.size() <= 20 && (data.addonNames.size() == 0 || data.addonNames[0] is string) &&
+        isValidDateStr(data.date) &&
+        isValidTimeStr(data.startTime) &&
+        isValidTimeStr(data.endTime) &&
+        data.totalDurationMin is number && data.totalDurationMin >= 10 && data.totalDurationMin <= 480 &&
+        data.subtotalPrice is number && data.subtotalPrice >= 0 && data.subtotalPrice <= 3000 &&
+        data.discountApplied is number && data.discountApplied >= 0 && data.discountApplied <= 1000 &&
+        data.loyaltyRewardUsed is bool &&
+        data.totalPrice is number && data.totalPrice >= 0 && data.totalPrice <= 3000 &&
+        data.depositAmount is number && data.depositAmount >= 0 && data.depositAmount <= 500 &&
+        data.notes is string && data.notes.size() <= 400 &&
+        (!('unlockedAddress' in data) || (data.unlockedAddress is string && data.unlockedAddress.size() <= 240)) &&
+        isValidStudioBookingStatus(data.status) &&
+        (!('declineReason' in data) || (data.declineReason is string && data.declineReason.size() <= 300)) &&
+        (!('changeRequest' in data) || data.changeRequest is map) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStudioSlot(data, slotId) {
+      return data.keys().hasAll([
+          'bookingId', 'date', 'startTime', 'endTime',
+          'totalDurationMin', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'bookingId', 'date', 'startTime', 'endTime',
+          'totalDurationMin', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.bookingId) &&
+        data.bookingId == slotId &&
+        isValidDateStr(data.date) &&
+        isValidTimeStr(data.startTime) &&
+        isValidTimeStr(data.endTime) &&
+        data.totalDurationMin is number && data.totalDurationMin >= 10 && data.totalDurationMin <= 480 &&
+        isValidStudioBookingStatus(data.status) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     // Services catalog: public read, admin-only write
@@ -397,6 +535,7 @@ service cloud.firestore {
         isValidId(userId) &&
         request.auth.uid == userId &&
         isValidUserProfile(incoming(), userId) &&
+        request.auth.token.email is string &&
         incoming().email == request.auth.token.email &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
@@ -477,6 +616,113 @@ service cloud.firestore {
       allow delete: if isVerifiedUser() &&
         isValidId(reviewId) &&
         (existing().authorUid == request.auth.uid || isAdmin());
+    }
+
+    // Shared real-time services catalog (public read, admin-only write, zero PII)
+    match /studio_services/{serviceId} {
+      allow get: if isValidId(serviceId);
+      allow list: if true;
+      allow create: if isAdmin() &&
+        isValidId(serviceId) &&
+        isValidStudioService(incoming(), serviceId) &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(serviceId) &&
+        isValidStudioService(incoming(), serviceId) &&
+        incoming().id == existing().id &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(serviceId);
+    }
+
+    // Shared public studio settings & schedule (public read only for 'public', admin-only write, no secret address or passwords)
+    match /studio_config/{configId} {
+      allow get: if configId == 'public';
+      allow list: if false;
+      allow create: if isAdmin() &&
+        configId == 'public' &&
+        isValidStudioConfig(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        configId == 'public' &&
+        isValidStudioConfig(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // Real-time studio bookings (Private PII: strict owner or admin read/write + atomic studio_slots sync)
+    match /studio_bookings/{bookingId} {
+      allow get: if isVerifiedUser() &&
+        isValidId(bookingId) &&
+        (existing().ownerUid == request.auth.uid || isAdmin());
+
+      allow list: if isVerifiedUser() &&
+        (resource.data.ownerUid == request.auth.uid || isAdmin());
+
+      allow create: if isVerifiedUser() &&
+        isValidId(bookingId) &&
+        isValidStudioBooking(incoming(), bookingId) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().status == 'pending_deposit' &&
+        !('unlockedAddress' in incoming()) &&
+        !('declineReason' in incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/studio_slots/$(bookingId));
+
+      allow update: if isVerifiedUser() &&
+        isValidId(bookingId) &&
+        isValidStudioBooking(incoming(), bookingId) &&
+        incoming().id == existing().id &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'declineReason', 'unlockedAddress', 'changeRequest', 'updatedAt'
+            ]) &&
+            (
+              incoming().status == existing().status ||
+              getAfter(/databases/$(database)/documents/studio_slots/$(bookingId)).data.status == incoming().status
+            )
+          ) ||
+          (
+            existing().ownerUid == request.auth.uid &&
+            existing().status in ['pending_deposit', 'confirmed'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['changeRequest', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(bookingId);
+    }
+
+    // Anonymized occupied studio slots (public read for real availability checks, zero PII)
+    match /studio_slots/{slotId} {
+      allow get: if isValidId(slotId);
+      allow list: if true;
+
+      allow create: if isVerifiedUser() &&
+        isValidId(slotId) &&
+        isValidStudioSlot(incoming(), slotId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/studio_bookings/$(slotId)) &&
+        (
+          getAfter(/databases/$(database)/documents/studio_bookings/$(slotId)).data.ownerUid == request.auth.uid ||
+          isAdmin()
+        );
+
+      allow update: if isAdmin() &&
+        isValidId(slotId) &&
+        isValidStudioSlot(incoming(), slotId) &&
+        incoming().bookingId == existing().bookingId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+        getAfter(/databases/$(database)/documents/studio_bookings/$(slotId)).data.status == incoming().status;
+
+      allow delete: if isAdmin() && isValidId(slotId);
     }
   }
 }

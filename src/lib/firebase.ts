@@ -110,15 +110,47 @@ export async function checkIsAdminUser(user: User | null): Promise<boolean> {
   if (!user || !user.emailVerified) {
     return false;
   }
-  if ((user.email ?? '').trim().toLowerCase() === ADMIN_EMAIL_NORMALIZED) {
-    return true;
-  }
   try {
+    let tokenResult = await user.getIdTokenResult();
+    if (tokenResult.claims.email_verified !== true) {
+      tokenResult = await user.getIdTokenResult(true);
+    }
+    if (tokenResult.claims.email_verified !== true) {
+      return false;
+    }
+    const tokenEmail =
+      typeof tokenResult.claims.email === 'string'
+        ? tokenResult.claims.email.trim().toLowerCase()
+        : '';
+    if (tokenEmail === ADMIN_EMAIL_NORMALIZED) {
+      return true;
+    }
     const adminSnap = await getDoc(doc(db, 'admins', user.uid));
     return adminSnap.exists();
   } catch {
     return false;
   }
+}
+
+function isPermissionDeniedError(error: unknown): boolean {
+  if (typeof error === 'object' && error !== null && 'code' in error) {
+    return String((error as { code?: unknown }).code) === 'permission-denied';
+  }
+  return error instanceof Error && /Missing or insufficient permissions/i.test(error.message);
+}
+
+async function getVerifiedTokenEmail(user: User, forceRefresh = false): Promise<string | null> {
+  let tokenResult = await user.getIdTokenResult(forceRefresh);
+  if (tokenResult.claims.email_verified !== true && !forceRefresh) {
+    tokenResult = await user.getIdTokenResult(true);
+  }
+  if (tokenResult.claims.email_verified !== true) {
+    return null;
+  }
+  if (typeof tokenResult.claims.email === 'string' && tokenResult.claims.email.trim()) {
+    return tokenResult.claims.email.trim();
+  }
+  return user.email?.trim() || null;
 }
 
 export async function getOrCreateUserProfile(
@@ -128,45 +160,87 @@ export async function getOrCreateUserProfile(
   if (!user.emailVerified || !user.email) {
     return null;
   }
+
+  const tokenEmail = await getVerifiedTokenEmail(user);
+  if (!tokenEmail) {
+    return null;
+  }
+
   const path = `users/${user.uid}`;
   const ref = doc(db, 'users', user.uid);
-  try {
+
+  const readProfile = async () => {
     const snap = await getDoc(ref);
-    if (snap.exists()) {
-      const data = snap.data();
-      return {
-        uid: user.uid,
-        displayName:
-          typeof data.displayName === 'string' && data.displayName.trim()
-            ? data.displayName
-            : user.displayName || user.email.split('@')[0],
-        email: typeof data.email === 'string' ? data.email : user.email,
-        phone: typeof data.phone === 'string' ? data.phone : '',
-        instagram: typeof data.instagram === 'string' ? data.instagram : '',
-      };
-    }
-
-    const fallbackName =
-      extra?.displayName?.trim() ||
-      user.displayName?.trim() ||
-      user.email.split('@')[0] ||
-      'Cliente';
-    const record: UserProfileRecord = {
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    return {
       uid: user.uid,
-      displayName: fallbackName.slice(0, 100),
-      email: user.email.slice(0, 150),
-      phone: (extra?.phone ?? '').trim().slice(0, 30),
-      instagram: (extra?.instagram ?? '').trim().slice(0, 80),
-    };
+      displayName:
+        typeof data.displayName === 'string' && data.displayName.trim()
+          ? data.displayName
+          : user.displayName || tokenEmail.split('@')[0],
+      email: typeof data.email === 'string' ? data.email : tokenEmail,
+      phone: typeof data.phone === 'string' ? data.phone : '',
+      instagram: typeof data.instagram === 'string' ? data.instagram : '',
+    } satisfies UserProfileRecord;
+  };
 
-    await setDoc(ref, {
+  let existingProfile: UserProfileRecord | null = null;
+  try {
+    existingProfile = await readProfile();
+  } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      try {
+        await user.getIdToken(true);
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        existingProfile = await readProfile();
+      } catch (retryError) {
+        handleFirestoreError(retryError, OperationType.GET, path);
+      }
+    } else {
+      handleFirestoreError(error, OperationType.GET, path);
+    }
+  }
+
+  if (existingProfile) {
+    return existingProfile;
+  }
+
+  const fallbackName =
+    extra?.displayName?.trim() ||
+    user.displayName?.trim() ||
+    tokenEmail.split('@')[0] ||
+    'Cliente';
+  const record: UserProfileRecord = {
+    uid: user.uid,
+    displayName: Array.from(fallbackName).slice(0, 100).join(''),
+    email: tokenEmail.slice(0, 150),
+    phone: (extra?.phone ?? '').trim().slice(0, 30),
+    instagram: (extra?.instagram ?? '').trim().slice(0, 80),
+  };
+
+  const writeProfile = () =>
+    setDoc(ref, {
       ...record,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+
+  try {
+    await writeProfile();
     return record;
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    if (isPermissionDeniedError(error)) {
+      try {
+        await user.getIdToken(true);
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        await writeProfile();
+        return record;
+      } catch (retryError) {
+        handleFirestoreError(retryError, OperationType.CREATE, path);
+      }
+    }
+    handleFirestoreError(error, OperationType.CREATE, path);
   }
 }
 
@@ -247,7 +321,10 @@ export async function saveReviewToFirestore(review: ReviewRecord): Promise<void>
       serviceCategory: review.serviceCategory.trim().slice(0, 60),
       rating: Math.min(5, Math.max(1, Math.round(review.rating))),
       comment: review.comment.trim().slice(0, 500),
-      highlights: (review.highlights ?? []).slice(0, 3),
+      highlights: (review.highlights ?? [])
+        .map((h) => h.trim().slice(0, 40))
+        .filter(Boolean)
+        .slice(0, 3),
       verified: true,
       visible: true,
       serviceDate: safeDate,

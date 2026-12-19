@@ -1,4 +1,4 @@
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
   sendEmailVerification,
@@ -9,7 +9,7 @@ import {
   updateProfile,
   User,
 } from 'firebase/auth';
-import { ArrowRight, CheckCircle2, Eye, EyeOff, LogOut, Mail, RefreshCw, Star } from 'lucide-react';
+import { ArrowRight, Check, CheckCircle2, Copy, Eye, EyeOff, LogOut, Mail, RefreshCw, Star, X } from 'lucide-react';
 import { auth, googleProvider } from '../../lib/firebase';
 import { NailCategory, ReviewRecord } from '../../types/salon';
 import { ReviewsSection } from '../client/ReviewsSection';
@@ -28,6 +28,9 @@ interface AuthScreenProps {
     phone?: string;
     instagram?: string;
   }) => void;
+  isModal?: boolean;
+  contextMessage?: string;
+  onClose?: () => void;
 }
 
 type AuthTab = 'login' | 'signup';
@@ -52,16 +55,28 @@ function getFriendlyAuthError(error: unknown): string {
     case 'auth/too-many-requests':
       return 'Trop de tentatives. Patientez quelques instants avant de réessayer.';
     case 'auth/popup-closed-by-user':
-      return 'Fenêtre de connexion fermée avant la fin.';
+      return 'Connexion Google annulée. Connectez-vous directement avec votre e-mail ci-dessus.';
     case 'auth/popup-blocked':
       return 'La fenêtre Google a été bloquée par votre navigateur. Autorisez les pop-ups ou utilisez l’e-mail.';
     case 'auth/operation-not-allowed':
-      return 'La connexion par e-mail/mot de passe n’est pas encore activée. Utilisez « Continuer avec Google » ou activez Email/Password dans la console Firebase.';
+      return 'La connexion par e-mail et mot de passe n’est pas encore activée dans Firebase. Activez le fournisseur « E-mail/Mot de passe » dans la console Firebase Authentication.';
+    case 'auth/unauthorized-domain':
+      return 'Ce nom de domaine n’est pas encore autorisé dans Firebase. Ajoutez-le dans Authentication → Settings → Authorized domains.';
     case 'auth/network-request-failed':
       return 'Problème de connexion réseau. Vérifiez votre accès internet.';
     default:
       return 'Impossible de finaliser la connexion pour le moment. Réessayez.';
   }
+}
+
+function detectInAppBrowser(): string | null {
+  if (typeof navigator === 'undefined') return null;
+  const ua = navigator.userAgent || '';
+  if (/Snapchat/i.test(ua)) return 'Snapchat';
+  if (/Instagram/i.test(ua)) return 'Instagram';
+  if (/BytedanceWebview|TikTok|musical_ly/i.test(ua)) return 'TikTok';
+  if (/FBAN|FBAV/i.test(ua)) return 'Facebook';
+  return null;
 }
 
 export function AuthScreen({
@@ -73,6 +88,9 @@ export function AuthScreen({
   unverifiedUser,
   onVerificationConfirmed,
   onPendingProfileInfo,
+  isModal = false,
+  contextMessage,
+  onClose,
 }: AuthScreenProps) {
   const [tab, setTab] = useState<AuthTab>('login');
   const [displayName, setDisplayName] = useState('');
@@ -84,16 +102,41 @@ export function AuthScreen({
   const [busy, setBusy] = useState(false);
   const [googleBusy, setGoogleBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [googleError, setGoogleError] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const inAppBrowser = useMemo(() => detectInAppBrowser(), []);
+
+  useEffect(() => {
+    if (!isModal || !onClose) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isModal, onClose]);
+
+  const handleCopyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2500);
+    } catch {
+      setInfoMsg(`Copiez ce lien et ouvrez-le dans Safari ou Chrome : ${window.location.href}`);
+    }
+  };
 
   const handleGoogleSignIn = async () => {
     setError(null);
+    setGoogleError(null);
     setInfoMsg(null);
     setGoogleBusy(true);
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
-      setError(getFriendlyAuthError(err));
+      setGoogleError(getFriendlyAuthError(err));
     } finally {
       setGoogleBusy(false);
     }
@@ -197,43 +240,56 @@ export function AuthScreen({
 
   const shortArea = areaHint.split('·')[0]?.trim() || areaHint;
 
-  return (
-    <div className="min-h-screen lya-frame-backdrop px-3 py-6 sm:px-6 sm:py-10">
-      <div className="mx-auto max-w-[960px] space-y-8 sm:space-y-10">
-        <div className="mx-auto w-full max-w-[460px] rounded-[28px] bg-white shadow-[0_24px_64px_-24px_rgba(128,48,82,0.28)] border border-white/80 overflow-hidden">
-          {/* Top pink strip */}
-          <div className="bg-[#ECAFC8] text-white text-center px-4 py-2 text-[10px] font-medium tracking-[0.2em] uppercase whitespace-nowrap truncate">
-            {brandName} · {shortArea}
-          </div>
+  const authCard = (
+    <div
+      className={`relative mx-auto w-full max-w-[460px] rounded-[28px] bg-white shadow-[0_24px_64px_-24px_rgba(128,48,82,0.28)] border border-white/80 overflow-hidden ${
+        isModal ? 'max-h-[92vh] overflow-y-auto' : ''
+      }`}
+    >
+      {/* Top pink strip */}
+      <div className="bg-[#ECAFC8] text-white text-center px-10 py-2 text-[10px] font-medium tracking-[0.2em] uppercase whitespace-nowrap truncate">
+        {brandName} · {shortArea}
+      </div>
 
-          <div className="px-6 sm:px-8 pt-6 pb-8 space-y-6">
-            {/* Personalized glass logo */}
-            <div className="flex flex-col items-center text-center">
-              <img
-                src={lyaGlassLogo}
-                alt="lya"
-                className="w-[155px] sm:w-[180px] h-auto object-contain mix-blend-multiply brightness-[1.06] contrast-[1.05] select-none pointer-events-none"
-              />
-              <p className="mt-1 text-xs text-zinc-500">
-                {unverifiedUser
-                  ? 'Confirmez votre adresse pour accéder au studio.'
-                  : 'Connectez-vous ou créez votre compte pour réserver.'}
-              </p>
-              {reviewSummary && reviewSummary.count > 0 && (
-                <a
-                  href="#avis"
-                  className="mt-2 inline-flex items-center gap-1.5 text-[11px] text-zinc-600 hover:text-[#A95E76] transition-colors tabular-nums"
-                >
-                  <Star className="w-3.5 h-3.5 fill-[#C87797] text-[#C87797]" aria-hidden="true" />
-                  <span className="font-semibold text-zinc-900">{reviewSummary.averageLabel}/5</span>
-                  <span aria-hidden="true">·</span>
-                  <span>
-                    {reviewSummary.count} avis client{reviewSummary.count > 1 ? 's' : ''} vérifié
-                    {reviewSummary.count > 1 ? 's' : ''}
-                  </span>
-                </a>
-              )}
-            </div>
+      {isModal && onClose && (
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Fermer la fenêtre de connexion"
+          className="absolute top-10 right-4 z-10 w-8 h-8 rounded-full border border-black/10 bg-white/95 hover:bg-zinc-50 text-zinc-500 hover:text-zinc-900 flex items-center justify-center cursor-pointer transition-colors"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      )}
+
+      <div className="px-6 sm:px-8 pt-6 pb-8 space-y-6">
+        {/* Personalized glass logo */}
+        <div className="flex flex-col items-center text-center">
+          <img
+            src={lyaGlassLogo}
+            alt="lya"
+            className={`${isModal ? 'w-[130px] sm:w-[150px]' : 'w-[155px] sm:w-[180px]'} h-auto object-contain mix-blend-multiply brightness-[1.06] contrast-[1.05] select-none pointer-events-none`}
+          />
+          <p className="mt-1 text-xs text-zinc-600 max-w-xs leading-relaxed">
+            {unverifiedUser
+              ? 'Confirmez votre adresse pour accéder à votre espace.'
+              : contextMessage || 'Connectez-vous ou créez votre compte pour réserver.'}
+          </p>
+          {!isModal && reviewSummary && reviewSummary.count > 0 && (
+            <a
+              href="#avis"
+              className="mt-2 inline-flex items-center gap-1.5 text-[11px] text-zinc-600 hover:text-[#A95E76] transition-colors tabular-nums"
+            >
+              <Star className="w-3.5 h-3.5 fill-[#C87797] text-[#C87797]" aria-hidden="true" />
+              <span className="font-semibold text-zinc-900">{reviewSummary.averageLabel}/5</span>
+              <span aria-hidden="true">·</span>
+              <span>
+                {reviewSummary.count} avis client{reviewSummary.count > 1 ? 's' : ''} vérifié
+                {reviewSummary.count > 1 ? 's' : ''}
+              </span>
+            </a>
+          )}
+        </div>
 
             {unverifiedUser ? (
               /* Verification Waiting Card */
@@ -248,7 +304,7 @@ export function AuthScreen({
                   <p className="text-xs text-zinc-600 leading-relaxed">
                     Un lien de confirmation a été envoyé à{' '}
                     <strong className="text-zinc-900">{unverifiedUser.email}</strong>.
-                    Ouvrez-le puis revenez ici.
+                    Ouvrez-le puis revenez ici (pensez à vérifier vos spams).
                   </p>
                 </div>
 
@@ -309,6 +365,7 @@ export function AuthScreen({
                     onClick={() => {
                       setTab('login');
                       setError(null);
+                      setGoogleError(null);
                       setInfoMsg(null);
                     }}
                     className={`py-2 rounded-full font-medium transition-all cursor-pointer ${
@@ -326,6 +383,7 @@ export function AuthScreen({
                     onClick={() => {
                       setTab('signup');
                       setError(null);
+                      setGoogleError(null);
                       setInfoMsg(null);
                     }}
                     className={`py-2 rounded-full font-medium transition-all cursor-pointer ${
@@ -338,41 +396,7 @@ export function AuthScreen({
                   </button>
                 </div>
 
-                {/* Google instant verified sign-in */}
-                <button
-                  type="button"
-                  disabled={googleBusy || busy}
-                  onClick={handleGoogleSignIn}
-                  className="w-full py-3 px-4 rounded-full border border-black/14 bg-white hover:bg-[#FCF8FA] text-zinc-900 text-xs font-medium inline-flex items-center justify-center gap-2.5 transition-colors disabled:opacity-50 cursor-pointer shadow-2xs"
-                >
-                  <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
-                    <path
-                      fill="#4285F4"
-                      d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                    />
-                    <path
-                      fill="#34A853"
-                      d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                    />
-                    <path
-                      fill="#FBBC05"
-                      d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
-                    />
-                    <path
-                      fill="#EA4335"
-                      d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
-                    />
-                  </svg>
-                  <span>{googleBusy ? 'Connexion...' : 'Continuer avec Google'}</span>
-                </button>
-
-                <div className="flex items-center gap-3 text-[10px] uppercase tracking-[0.2em] text-zinc-400">
-                  <span className="h-px flex-1 bg-black/8" />
-                  <span>ou par e-mail</span>
-                  <span className="h-px flex-1 bg-black/8" />
-                </div>
-
-                {/* Email & Password Form */}
+                {/* Email & Password Form (primary — works everywhere without redirects) */}
                 <form onSubmit={handleSubmit} className="space-y-3.5">
                   {tab === 'signup' && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -415,7 +439,10 @@ export function AuthScreen({
                       autoComplete="email"
                       required
                       value={email}
-                      onChange={(e) => setEmail(e.target.value)}
+                      onChange={(e) => {
+                        setEmail(e.target.value);
+                        if (googleError) setGoogleError(null);
+                      }}
                       placeholder="votre@email.com"
                       className="w-full rounded-xl border border-black/12 bg-white px-3.5 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:border-[#D485A4] focus:ring-2 focus:ring-[#D485A4]/20"
                     />
@@ -447,7 +474,10 @@ export function AuthScreen({
                         required
                         minLength={6}
                         value={password}
-                        onChange={(e) => setPassword(e.target.value)}
+                        onChange={(e) => {
+                          setPassword(e.target.value);
+                          if (googleError) setGoogleError(null);
+                        }}
                         placeholder={tab === 'login' ? '••••••••' : '6 caractères minimum'}
                         className="w-full rounded-xl border border-black/12 bg-white pl-3.5 pr-10 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:border-[#D485A4] focus:ring-2 focus:ring-[#D485A4]/20"
                       />
@@ -489,10 +519,101 @@ export function AuthScreen({
                     {!busy && <ArrowRight className="w-3.5 h-3.5" />}
                   </button>
                 </form>
+
+                <div className="flex items-center gap-3 text-[10px] uppercase tracking-[0.2em] text-zinc-400">
+                  <span className="h-px flex-1 bg-black/8" />
+                  <span>ou</span>
+                  <span className="h-px flex-1 bg-black/8" />
+                </div>
+
+                {/* In-app browser notice (Snapchat/Instagram/TikTok block Google OAuth popups) */}
+                {inAppBrowser && (
+                  <div className="rounded-2xl bg-[#FCF4F7] border border-[#EBCAD8] px-3.5 py-3 text-xs text-zinc-700 space-y-2">
+                    <p className="leading-relaxed">
+                      Dans <strong>{inAppBrowser}</strong>, utilisez plutôt votre{' '}
+                      <strong>e-mail ci-dessus</strong> ou ouvrez le lien dans{' '}
+                      <strong>Safari / Chrome</strong> pour Google.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyLink()}
+                      className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#A95E76] hover:underline cursor-pointer"
+                    >
+                      {copiedLink ? (
+                        <>
+                          <Check className="w-3.5 h-3.5" />
+                          <span>Lien copié</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Copier le lien pour Safari / Chrome</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                )}
+
+                {/* Secondary Google sign-in */}
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    disabled={googleBusy || busy}
+                    onClick={handleGoogleSignIn}
+                    className="w-full py-2.5 px-4 rounded-full border border-black/14 bg-white hover:bg-[#FCF8FA] text-zinc-900 text-xs font-medium inline-flex items-center justify-center gap-2.5 transition-colors disabled:opacity-50 cursor-pointer shadow-2xs"
+                  >
+                    <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
+                      <path
+                        fill="#4285F4"
+                        d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+                      />
+                      <path
+                        fill="#EA4335"
+                        d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+                      />
+                    </svg>
+                    <span>{googleBusy ? 'Connexion...' : 'Continuer avec Google'}</span>
+                  </button>
+                  {googleError && (
+                    <p className="rounded-xl bg-[#FCF4F7] border border-[#EBCAD8] px-3.5 py-2 text-[11px] text-[#8F425D] leading-relaxed text-center">
+                      {googleError}
+                    </p>
+                  )}
+                </div>
               </div>
             )}
-          </div>
         </div>
+      </div>
+  );
+
+  if (isModal) {
+    return (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Connexion Art by Lya"
+        className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/50 backdrop-blur-xs p-3 sm:p-6"
+        onClick={() => onClose?.()}
+      >
+        <div className="w-full max-w-[460px]" onClick={(e) => e.stopPropagation()}>
+          {authCard}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen lya-frame-backdrop px-3 py-6 sm:px-6 sm:py-10">
+      <div className="mx-auto max-w-[960px] space-y-8 sm:space-y-10">
+        {authCard}
 
         {/* Public Verified Reviews Showcase for new clients before sign-in */}
         {reviews.length > 0 && (
