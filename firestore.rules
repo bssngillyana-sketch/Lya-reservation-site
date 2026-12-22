@@ -235,7 +235,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'name', 'category', 'description', 'durationMin',
-          'price', 'modelModeEnabled', 'modelPrice', 'isModelOnly',
+          'price', 'originalPrice', 'modelModeEnabled', 'modelPrice', 'isModelOnly',
           'visible', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
@@ -245,6 +245,7 @@ service cloud.firestore {
         data.description is string && data.description.size() <= 500 &&
         data.durationMin is number && data.durationMin >= 10 && data.durationMin <= 480 &&
         data.price is number && data.price >= 0 && data.price <= 2000 &&
+        (!('originalPrice' in data) || (data.originalPrice is number && data.originalPrice >= 0 && data.originalPrice <= 2000)) &&
         data.modelModeEnabled is bool &&
         (!('modelPrice' in data) || (data.modelPrice is number && data.modelPrice >= 0 && data.modelPrice <= 2000)) &&
         (!('isModelOnly' in data) || data.isModelOnly is bool) &&
@@ -264,7 +265,8 @@ service cloud.firestore {
           'storyText', 'collectionTitle', 'collectionSubtitle', 'announcement',
           'addressAreaHint', 'instagramHandle', 'snapchatHandle', 'studioPhone',
           'loyaltyTarget', 'loyaltyDiscountAmount', 'loyaltyRewardLabel',
-          'slotIntervalMin', 'categories', 'rules', 'weeklySchedule',
+          'slotIntervalMin', 'categories', 'launchOfferActive', 'launchOfferLabel',
+          'priceFilterThresholds', 'rules', 'weeklySchedule',
           'blockedPeriods', 'addons', 'updatedAt'
         ]) &&
         data.brandName is string && data.brandName.size() >= 1 && data.brandName.size() <= 80 &&
@@ -284,6 +286,18 @@ service cloud.firestore {
         data.loyaltyRewardLabel is string && data.loyaltyRewardLabel.size() <= 160 &&
         data.slotIntervalMin is number && data.slotIntervalMin >= 5 && data.slotIntervalMin <= 120 &&
         (!('categories' in data) || (data.categories is list && data.categories.size() <= 20 && (data.categories.size() == 0 || data.categories[0] is string))) &&
+        (!('launchOfferActive' in data) || data.launchOfferActive is bool) &&
+        (!('launchOfferLabel' in data) || (data.launchOfferLabel is string && data.launchOfferLabel.size() <= 80)) &&
+        (!('priceFilterThresholds' in data) || (
+          data.priceFilterThresholds is list &&
+          data.priceFilterThresholds.size() == 2 &&
+          data.priceFilterThresholds[0] is number &&
+          data.priceFilterThresholds[0] >= 0 &&
+          data.priceFilterThresholds[0] <= 2000 &&
+          data.priceFilterThresholds[1] is number &&
+          data.priceFilterThresholds[1] >= 0 &&
+          data.priceFilterThresholds[1] <= 2000
+        )) &&
         data.rules is map &&
         data.weeklySchedule is list && data.weeklySchedule.size() <= 7 && (data.weeklySchedule.size() == 0 || data.weeklySchedule[0] is map) &&
         data.blockedPeriods is list && data.blockedPeriods.size() <= 80 && (data.blockedPeriods.size() == 0 || data.blockedPeriods[0] is map) &&

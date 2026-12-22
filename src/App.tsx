@@ -107,7 +107,7 @@ export default function App() {
 
     const adminFlag = await checkIsAdminUser(user);
     setIsAdmin(adminFlag);
-    setMode(adminFlag ? 'admin' : 'client');
+    setMode('client');
 
     try {
       const profile = await getOrCreateUserProfile(user, pendingProfileInfoRef.current);
@@ -158,9 +158,14 @@ export default function App() {
 
   // Public real-time sync: services, public config (schedule/rules/addons/blocked), slots & visible reviews
   useEffect(() => {
+    let serverHasServices = false;
     const unsubServices = subscribeStudioServices(
-      (remoteServices) => {
-        if (remoteServices.length === 0) return;
+      (remoteServices, meta) => {
+        if (remoteServices.length > 0) {
+          serverHasServices = true;
+        } else if (meta.fromCache || !serverHasServices) {
+          return;
+        }
         setState((prev) => {
           const localImageById = new Map(prev.services.map((s) => [s.id, s.image]));
           const merged = remoteServices.map((srv) => ({
@@ -203,6 +208,17 @@ export default function App() {
               loyaltyRewardLabel: config.loyaltyRewardLabel || prev.settings.loyaltyRewardLabel,
               slotIntervalMin: config.slotIntervalMin || prev.settings.slotIntervalMin,
               categories: config.categories?.length ? config.categories : prev.settings.categories,
+              launchOfferActive:
+                typeof config.launchOfferActive === 'boolean'
+                  ? config.launchOfferActive
+                  : prev.settings.launchOfferActive,
+              launchOfferLabel:
+                typeof config.launchOfferLabel === 'string' &&
+                config.launchOfferLabel.trim().length > 0
+                  ? config.launchOfferLabel
+                  : prev.settings.launchOfferLabel,
+              priceFilterThresholds:
+                config.priceFilterThresholds ?? prev.settings.priceFilterThresholds,
               rules: { ...prev.settings.rules, ...config.rules },
               weeklySchedule: config.weeklySchedule.length
                 ? config.weeklySchedule
@@ -819,6 +835,60 @@ export default function App() {
                     void deleteStudioServiceFromFirestore(id).catch((err) =>
                       console.warn('Unable to delete service:', err),
                     );
+                  }}
+                  onDeleteCategory={(cat) => {
+                    const servicesToRemove = state.services.filter((s) => s.category === cat);
+                    const nextServices = state.services.filter((s) => s.category !== cat);
+                    const nextGallery = state.gallery.filter((g) => g.category !== cat);
+                    const currentCats =
+                      state.settings.categories && state.settings.categories.length > 0
+                        ? state.settings.categories
+                        : ['Gel-X', 'Polygel', 'Manucure Russe', 'Nail Art Douyin'];
+                    const nextCategories = currentCats.filter((c) => c !== cat);
+                    const next: SalonState = {
+                      ...state,
+                      services: nextServices,
+                      gallery: nextGallery,
+                      settings: {
+                        ...state.settings,
+                        categories: nextCategories.length > 0 ? nextCategories : ['Gel-X'],
+                      },
+                    };
+                    salonRepo.saveState(next);
+                    setState(next);
+                    syncConfig(next);
+                    for (const srv of servicesToRemove) {
+                      void deleteStudioServiceFromFirestore(srv.id).catch((err) =>
+                        console.warn('Unable to delete service:', err),
+                      );
+                    }
+                  }}
+                  onDeleteCategory={(cat) => {
+                    const servicesToRemove = state.services.filter((s) => s.category === cat);
+                    const nextServices = state.services.filter((s) => s.category !== cat);
+                    const nextGallery = state.gallery.filter((g) => g.category !== cat);
+                    const currentCats =
+                      state.settings.categories && state.settings.categories.length > 0
+                        ? state.settings.categories
+                        : ['Gel-X', 'Polygel', 'Manucure Russe', 'Nail Art Douyin'];
+                    const nextCategories = currentCats.filter((c) => c !== cat);
+                    const next: SalonState = {
+                      ...state,
+                      services: nextServices,
+                      gallery: nextGallery,
+                      settings: {
+                        ...state.settings,
+                        categories: nextCategories.length > 0 ? nextCategories : ['Gel-X'],
+                      },
+                    };
+                    salonRepo.saveState(next);
+                    setState(next);
+                    syncConfig(next);
+                    for (const srv of servicesToRemove) {
+                      void deleteStudioServiceFromFirestore(srv.id).catch((err) =>
+                        console.warn('Unable to delete service:', err),
+                      );
+                    }
                   }}
                   onUpsertAddon={(addon) => {
                     const next = salonRepo.upsertAddon(state, addon);

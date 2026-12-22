@@ -41,6 +41,9 @@ export interface StudioPublicConfig {
   loyaltyRewardLabel: string;
   slotIntervalMin: number;
   categories?: string[];
+  launchOfferActive?: boolean;
+  launchOfferLabel?: string;
+  priceFilterThresholds?: [number, number];
   rules: StudioSettings['rules'];
   weeklySchedule: WorkingDaySchedule[];
   blockedPeriods: BlockedPeriod[];
@@ -70,8 +73,47 @@ function timestampToIso(value: unknown): string {
   return new Date().toISOString();
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+/**
+ * Recursively removes `undefined` keys from plain objects and `undefined`
+ * elements from arrays so Firestore never rejects optional nested fields
+ * (e.g. `breakStart`, `breakEnd`, `startTime`, `endTime`), while preserving
+ * Firestore sentinels such as `serverTimestamp()` and `Timestamp`/`Date`.
+ */
+function stripUndefinedDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => item !== undefined)
+      .map((item) => stripUndefinedDeep(item)) as unknown as T;
+  }
+  if (isPlainObject(value)) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (v === undefined) continue;
+      out[k] = stripUndefinedDeep(v);
+    }
+    return out as T;
+  }
+  return value;
+}
+
+function normalizeThresholdsPair(value: unknown): [number, number] | undefined {
+  if (!Array.isArray(value) || value.length !== 2) return undefined;
+  const low = Number(value[0]);
+  const high = Number(value[1]);
+  if (!Number.isFinite(low) || !Number.isFinite(high)) return undefined;
+  const safeLow = Math.min(1999, Math.max(0, Math.round(low)));
+  const safeHigh = Math.min(2000, Math.max(safeLow + 1, Math.round(high)));
+  return [safeLow, safeHigh];
+}
+
 export function subscribeStudioServices(
-  onData: (services: ServiceItem[]) => void,
+  onData: (services: ServiceItem[], meta: { fromCache: boolean }) => void,
   onError?: (err: unknown) => void,
 ): () => void {
   const q = query(collection(db, 'studio_services'), limit(60));
@@ -87,13 +129,16 @@ export function subscribeStudioServices(
           description: typeof data.description === 'string' ? data.description : '',
           durationMin: typeof data.durationMin === 'number' ? data.durationMin : 60,
           price: typeof data.price === 'number' ? data.price : 45,
+          ...(typeof data.originalPrice === 'number' && data.originalPrice > 0
+            ? { originalPrice: data.originalPrice }
+            : {}),
           modelModeEnabled: Boolean(data.modelModeEnabled),
           ...(typeof data.modelPrice === 'number' ? { modelPrice: data.modelPrice } : {}),
           ...(typeof data.isModelOnly === 'boolean' ? { isModelOnly: data.isModelOnly } : {}),
           visible: data.visible !== false,
         };
       });
-      onData(list);
+      onData(list, { fromCache: snapshot.metadata.fromCache });
     },
     (error) => {
       if (onError) onError(error);
@@ -105,12 +150,14 @@ export function subscribeStudioServices(
 export async function saveStudioServiceToFirestore(service: ServiceItem): Promise<void> {
   const user = auth.currentUser;
   if (!user || !user.emailVerified) return;
+  const trimmedName = service.name.trim().slice(0, 120);
+  if (trimmedName.length < 2) return;
   const safeId = VALID_ID(service.id);
   const path = `studio_services/${safeId}`;
   try {
     const payload: Record<string, unknown> = {
       id: safeId,
-      name: service.name.trim().slice(0, 120) || 'Prestation',
+      name: trimmedName,
       category: service.category.trim().slice(0, 60) || 'Gel-X',
       description: service.description.trim().slice(0, 500),
       durationMin: Math.min(480, Math.max(10, Math.round(Number(service.durationMin) || 60))),
@@ -119,13 +166,20 @@ export async function saveStudioServiceToFirestore(service: ServiceItem): Promis
       visible: service.visible !== false,
       updatedAt: serverTimestamp(),
     };
+    if (
+      service.originalPrice !== undefined &&
+      Number.isFinite(service.originalPrice) &&
+      service.originalPrice > 0
+    ) {
+      payload.originalPrice = Math.min(2000, Math.max(0, Number(service.originalPrice)));
+    }
     if (service.modelPrice !== undefined && Number.isFinite(service.modelPrice)) {
       payload.modelPrice = Math.min(2000, Math.max(0, Number(service.modelPrice)));
     }
     if (service.isModelOnly !== undefined) {
       payload.isModelOnly = Boolean(service.isModelOnly);
     }
-    await setDoc(doc(db, 'studio_services', safeId), payload);
+    await setDoc(doc(db, 'studio_services', safeId), stripUndefinedDeep(payload));
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -182,6 +236,15 @@ export function subscribeStudioConfig(
         ...(Array.isArray(data.categories)
           ? { categories: data.categories.filter((c): c is string => typeof c === 'string') }
           : {}),
+        ...(typeof data.launchOfferActive === 'boolean'
+          ? { launchOfferActive: data.launchOfferActive }
+          : {}),
+        ...(typeof data.launchOfferLabel === 'string'
+          ? { launchOfferLabel: data.launchOfferLabel }
+          : {}),
+        ...(normalizeThresholdsPair(data.priceFilterThresholds)
+          ? { priceFilterThresholds: normalizeThresholdsPair(data.priceFilterThresholds) }
+          : {}),
         rules: (data.rules ?? {}) as StudioSettings['rules'],
         weeklySchedule: Array.isArray(data.weeklySchedule)
           ? (data.weeklySchedule as WorkingDaySchedule[])
@@ -208,8 +271,10 @@ export async function saveStudioConfigToFirestore(
   if (!user || !user.emailVerified) return;
   const path = 'studio_config/public';
   try {
+    const safeThresholds = normalizeThresholdsPair(settings.priceFilterThresholds);
     // Strictly omit secretAddress and adminPassword from the public config doc
-    await setDoc(doc(db, 'studio_config', 'public'), {
+    // and strip any nested undefined fields (e.g. optional breakStart/endTime)
+    const payload = stripUndefinedDeep<Record<string, unknown>>({
       brandName: settings.brandName.trim().slice(0, 80) || 'Art by Lya',
       tagline: settings.tagline.trim().slice(0, 160),
       heroHeadline: settings.heroHeadline.trim().slice(0, 160),
@@ -227,12 +292,16 @@ export async function saveStudioConfigToFirestore(
       loyaltyRewardLabel: settings.loyaltyRewardLabel.trim().slice(0, 160),
       slotIntervalMin: Math.min(120, Math.max(5, Math.round(settings.slotIntervalMin || 15))),
       categories: (settings.categories ?? []).slice(0, 20).map((c) => c.trim().slice(0, 60)),
+      launchOfferActive: Boolean(settings.launchOfferActive),
+      launchOfferLabel: (settings.launchOfferLabel ?? 'Offre de lancement').trim().slice(0, 80),
+      ...(safeThresholds ? { priceFilterThresholds: safeThresholds } : {}),
       rules: settings.rules,
       weeklySchedule: settings.weeklySchedule.slice(0, 7),
       blockedPeriods: blockedPeriods.slice(0, 80),
       addons: addons.slice(0, 40),
       updatedAt: serverTimestamp(),
     });
+    await setDoc(doc(db, 'studio_config', 'public'), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -410,9 +479,9 @@ export async function updateStudioBookingStatusInFirestore(
       patch.unlockedAddress = extra.unlockedAddress.trim().slice(0, 240);
     }
     if (extra?.changeRequest !== undefined) {
-      patch.changeRequest = extra.changeRequest;
+      patch.changeRequest = stripUndefinedDeep(extra.changeRequest);
     }
-    batch.update(doc(db, 'studio_bookings', safeId), patch);
+    batch.update(doc(db, 'studio_bookings', safeId), stripUndefinedDeep(patch));
     if (!extra?.skipSlotUpdate) {
       batch.update(doc(db, 'studio_slots', safeId), { status, updatedAt: now });
     }

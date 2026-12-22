@@ -32,8 +32,8 @@ import {
   DURATION_FILTER_OPTIONS,
   DurationRangeFilter,
   filterCatalogServices,
+  getPriceFilterOptions,
   hasActiveCatalogFilter,
-  PRICE_FILTER_OPTIONS,
   PriceRangeFilter,
   sortCatalogServices,
 } from '../../lib/catalogFilters';
@@ -145,9 +145,19 @@ export function CatalogGalleryView({
     [reviews, bookings],
   );
 
+  const priceFilterOptions = useMemo(
+    () => getPriceFilterOptions(settings.priceFilterThresholds),
+    [settings.priceFilterThresholds],
+  );
+
   const visibleServices = useMemo(
-    () => sortCatalogServices(filterCatalogServices(services, filterCriteria), sortOption, popularityCounts),
-    [services, filterCriteria, sortOption, popularityCounts],
+    () =>
+      sortCatalogServices(
+        filterCatalogServices(services, filterCriteria, settings.priceFilterThresholds),
+        sortOption,
+        popularityCounts,
+      ),
+    [services, filterCriteria, settings.priceFilterThresholds, sortOption, popularityCounts],
   );
 
   const isFiltered = hasActiveCatalogFilter(filterCriteria);
@@ -648,12 +658,13 @@ export function CatalogGalleryView({
                 aria-label="Filtrer par fourchette de prix"
                 className="no-scrollbar flex items-center gap-1 overflow-x-auto rounded-xl bg-white p-1 border border-black/8"
               >
-                {PRICE_FILTER_OPTIONS.map((opt) => {
+                {priceFilterOptions.map((opt) => {
                   const active = priceRange === opt.value;
                   const count = countServicesForPriceRange(
                     services,
                     { category: selectedCategory, searchQuery, durationRange },
                     opt.value,
+                    settings.priceFilterThresholds,
                   );
                   return (
                     <button
@@ -692,6 +703,7 @@ export function CatalogGalleryView({
                     services,
                     { category: selectedCategory, searchQuery, priceRange },
                     opt.value,
+                    settings.priceFilterThresholds,
                   );
                   return (
                     <button
@@ -778,6 +790,13 @@ export function CatalogGalleryView({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {visibleServices.map((srv) => {
             const isFav = favorites.includes(srv.id);
+            const hasDiscount =
+              srv.originalPrice !== undefined && srv.originalPrice > srv.price;
+            const showLaunchLabel = Boolean(settings.launchOfferActive && hasDiscount);
+            const modelBasePrice = hasDiscount ? srv.originalPrice! : srv.price;
+            const hasModelCrossedPrice =
+              srv.modelPrice !== undefined && modelBasePrice > srv.modelPrice;
+
             return (
               <div
                 key={srv.id}
@@ -826,14 +845,28 @@ export function CatalogGalleryView({
                 </div>
 
                 <div className="space-y-2.5 pt-2 border-t border-black/5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-semibold text-zinc-900 tabular-nums">
-                      {formatPrice(srv.price)}
-                    </span>
+                  <div className="flex items-end justify-between gap-2">
+                    <div className="min-w-0">
+                      {showLaunchLabel && (
+                        <p className="text-[10px] font-medium text-[#A95E76] leading-tight mb-0.5">
+                          {settings.launchOfferLabel || 'Offre de lancement'}
+                        </p>
+                      )}
+                      <div className="flex items-baseline gap-2 tabular-nums">
+                        {hasDiscount && (
+                          <span className="text-xs text-zinc-400 line-through font-normal">
+                            {formatPrice(srv.originalPrice!)}
+                          </span>
+                        )}
+                        <span className="text-sm font-semibold text-zinc-900">
+                          {formatPrice(srv.price)}
+                        </span>
+                      </div>
+                    </div>
                     <button
                       type="button"
                       onClick={() => onStartBooking({ serviceId: srv.id })}
-                      className="px-4 py-1.5 rounded-full border border-black/25 bg-white hover:bg-zinc-900 hover:text-white text-zinc-900 text-[11px] font-medium transition-colors cursor-pointer"
+                      className="px-4 py-1.5 rounded-full border border-black/25 bg-white hover:bg-zinc-900 hover:text-white text-zinc-900 text-[11px] font-medium transition-colors cursor-pointer shrink-0"
                     >
                       réserver
                     </button>
@@ -843,9 +876,15 @@ export function CatalogGalleryView({
                     <button
                       type="button"
                       onClick={() => onStartBooking({ serviceId: srv.id, isModelRate: true })}
-                      className="w-full py-1.5 rounded-full bg-[#FCF2F7] text-[#A95E76] text-[10px] font-medium hover:bg-[#F5DCE8] transition-colors cursor-pointer"
+                      className="w-full py-1.5 px-3 rounded-full bg-[#FCF2F7] text-[#8F425D] text-[10px] font-medium hover:bg-[#F5DCE8] transition-colors cursor-pointer tabular-nums inline-flex items-center justify-center gap-1.5"
                     >
-                      tarif modèle : {formatPrice(srv.modelPrice)}
+                      <span>tarif modèle :</span>
+                      {hasModelCrossedPrice && (
+                        <span className="line-through text-zinc-400 font-normal">
+                          {formatPrice(modelBasePrice)}
+                        </span>
+                      )}
+                      <span className="font-semibold">{formatPrice(srv.modelPrice)}</span>
                     </button>
                   )}
                 </div>

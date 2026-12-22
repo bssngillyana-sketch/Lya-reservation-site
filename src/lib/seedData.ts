@@ -95,6 +95,9 @@ export function createSeedData(): SalonState {
       adminPassword: 'lya2026',
       slotIntervalMin: 30,
       categories: ['Gel-X', 'Polygel', 'Manucure Russe', 'Nail Art Douyin'],
+      launchOfferActive: true,
+      launchOfferLabel: 'Offre de lancement',
+      priceFilterThresholds: [35, 50],
       rules: {
         depositAmount: 15,
         depositPercentNote: 'Acompte déduit du total le jour du rendez-vous',
@@ -117,9 +120,10 @@ export function createSeedData(): SalonState {
         description:
           'Extensions américaines légères et résistantes, préparation cuticules douce et finition couleur unie glossy.',
         durationMin: 75,
-        price: 45,
+        price: 35,
+        originalPrice: 45,
         modelModeEnabled: true,
-        modelPrice: 30,
+        modelPrice: 25,
         visible: true,
       },
       {
@@ -129,9 +133,10 @@ export function createSeedData(): SalonState {
         description:
           'Capsules Gel-X longueur XL/amande ou ballerine avec renfort apex et brillance effet miroir.',
         durationMin: 90,
-        price: 52,
+        price: 42,
+        originalPrice: 52,
         modelModeEnabled: true,
-        modelPrice: 35,
+        modelPrice: 30,
         visible: true,
       },
       {
@@ -141,9 +146,10 @@ export function createSeedData(): SalonState {
         description:
           'Gainage ou rallongement chablon en polygel fin, ultra-naturel et solide pour une tenue 4 semaines.',
         durationMin: 105,
-        price: 58,
+        price: 48,
+        originalPrice: 58,
         modelModeEnabled: true,
-        modelPrice: 38,
+        modelPrice: 35,
         visible: true,
       },
       {
@@ -153,9 +159,10 @@ export function createSeedData(): SalonState {
         description:
           'Travail minutieux des cuticules à la ponceuse, renfort base builder nude ou milky et vernis sous-cuticule.',
         durationMin: 60,
-        price: 42,
+        price: 32,
+        originalPrice: 42,
         modelModeEnabled: false,
-        modelPrice: 30,
+        modelPrice: 25,
         visible: true,
       },
       {
@@ -165,9 +172,10 @@ export function createSeedData(): SalonState {
         description:
           'Base translucide blush/jelly, effet aurora ou cat-eye, micro-relief 3D et détails inspirés de la scène asiatique.',
         durationMin: 120,
-        price: 68,
+        price: 55,
+        originalPrice: 68,
         modelModeEnabled: true,
-        modelPrice: 45,
+        modelPrice: 40,
         visible: true,
       },
       {
@@ -177,7 +185,8 @@ export function createSeedData(): SalonState {
         description:
           'Entretien à 3-4 semaines de votre pose réalisée chez Art by Lya, limage de forme et nouvelle couleur.',
         durationMin: 75,
-        price: 44,
+        price: 34,
+        originalPrice: 44,
         modelModeEnabled: false,
         visible: true,
       },

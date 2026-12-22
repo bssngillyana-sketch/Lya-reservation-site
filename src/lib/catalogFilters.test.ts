@@ -6,9 +6,11 @@ import {
   countServicesForDurationRange,
   countServicesForPriceRange,
   filterCatalogServices,
+  getPriceFilterOptions,
   hasActiveCatalogFilter,
   matchesDurationRange,
   matchesPriceRange,
+  normalizePriceThresholds,
   sortCatalogServices,
 } from './catalogFilters';
 
@@ -245,3 +247,33 @@ test('sortCatalogServices sorts by price, duration, and popularity accurately', 
   assert.equal(popularSorted[0].id, 's5');
   assert.equal(popularSorted[1].id, 's3');
 });
+
+test('normalizePriceThresholds and getPriceFilterOptions handle custom thresholds cleanly', () => {
+  assert.deepEqual(normalizePriceThresholds(undefined), [45, 60]);
+  assert.deepEqual(normalizePriceThresholds([30, 50]), [30, 50]);
+  assert.deepEqual(normalizePriceThresholds([50, 40]), [50, 51]);
+  assert.deepEqual(normalizePriceThresholds([-5, 25.4]), [0, 25]);
+
+  const options = getPriceFilterOptions([35, 50]);
+  assert.deepEqual(
+    options.map((o) => o.label),
+    ['Tous', '≤ 35 €', '36–50 €', '> 50 €'],
+  );
+
+  assert.equal(matchesPriceRange(35, 'under_45', [35, 50]), true);
+  assert.equal(matchesPriceRange(36, 'under_45', [35, 50]), false);
+  assert.equal(matchesPriceRange(42, '46_to_60', [35, 50]), true);
+  assert.equal(matchesPriceRange(50, '46_to_60', [35, 50]), true);
+  assert.equal(matchesPriceRange(51, 'over_60', [35, 50]), true);
+
+  assert.equal(
+    countServicesForPriceRange(
+      MOCK_SERVICES,
+      { category: 'Toutes', searchQuery: '', durationRange: 'all' },
+      'over_60',
+      [40, 55],
+    ),
+    2,
+  );
+});
+

@@ -400,6 +400,12 @@ export function BookingTunnel({
                 <div className="space-y-3">
                   {visibleServices.map((srv) => {
                     const active = srv.id === serviceId;
+                    const hasDiscount =
+                      srv.originalPrice !== undefined && srv.originalPrice > srv.price;
+                    const modelBasePrice = hasDiscount ? srv.originalPrice! : srv.price;
+                    const hasModelCrossedPrice =
+                      srv.modelPrice !== undefined && modelBasePrice > srv.modelPrice;
+
                     return (
                       <div
                         key={srv.id}
@@ -432,6 +438,11 @@ export function BookingTunnel({
                                   Modèle
                                 </span>
                               )}
+                              {settings.launchOfferActive && hasDiscount && (
+                                <span className="text-[10px] font-medium text-[#A95E76]">
+                                  {settings.launchOfferLabel || 'Offre de lancement'}
+                                </span>
+                              )}
                             </div>
                             <h3 className="text-sm font-semibold text-zinc-900 mt-0.5">
                               {srv.name}
@@ -439,9 +450,16 @@ export function BookingTunnel({
                             <p className="text-xs text-zinc-500 mt-1">{srv.description}</p>
                           </div>
                           <div className="text-right shrink-0 tabular-nums">
-                            <p className="text-sm font-semibold text-zinc-900">
-                              {formatPrice(srv.price)}
-                            </p>
+                            <div className="flex items-baseline justify-end gap-1.5">
+                              {hasDiscount && (
+                                <span className="text-xs text-zinc-400 line-through font-normal">
+                                  {formatPrice(srv.originalPrice!)}
+                                </span>
+                              )}
+                              <p className="text-sm font-semibold text-zinc-900">
+                                {formatPrice(srv.price)}
+                              </p>
+                            </div>
                             <p className="text-[11px] text-zinc-500">
                               {formatDuration(srv.durationMin)}
                             </p>
@@ -460,7 +478,7 @@ export function BookingTunnel({
                               <button
                                 type="button"
                                 onClick={() => setIsModelRate(false)}
-                                className={`px-3 py-1 rounded-full text-[11px] font-medium cursor-pointer transition-colors ${
+                                className={`px-3 py-1 rounded-full text-[11px] font-medium cursor-pointer transition-colors tabular-nums ${
                                   !isModelRate
                                     ? 'bg-zinc-900 text-white'
                                     : 'text-zinc-600 hover:text-zinc-900'
@@ -471,13 +489,23 @@ export function BookingTunnel({
                               <button
                                 type="button"
                                 onClick={() => setIsModelRate(true)}
-                                className={`px-3 py-1 rounded-full text-[11px] font-medium cursor-pointer transition-colors ${
+                                className={`px-3 py-1 rounded-full text-[11px] font-medium cursor-pointer transition-colors tabular-nums inline-flex items-center gap-1 ${
                                   isModelRate
                                     ? 'bg-[#A95E76] text-white'
                                     : 'text-zinc-600 hover:text-zinc-900'
                                 }`}
                               >
-                                Modèle {formatPrice(srv.modelPrice)}
+                                <span>Modèle</span>
+                                {hasModelCrossedPrice && (
+                                  <span
+                                    className={`line-through font-normal ${
+                                      isModelRate ? 'text-white/70' : 'text-zinc-400'
+                                    }`}
+                                  >
+                                    {formatPrice(modelBasePrice)}
+                                  </span>
+                                )}
+                                <span>{formatPrice(srv.modelPrice)}</span>
                               </button>
                             </div>
                           </div>

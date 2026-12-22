@@ -111,6 +111,28 @@ export class LocalStorageSalonRepository implements SalonRepository {
             Array.isArray(parsed.settings?.categories) && parsed.settings.categories.length > 0
               ? parsed.settings.categories
               : seed.settings.categories,
+          launchOfferActive:
+            typeof parsed.settings?.launchOfferActive === 'boolean'
+              ? parsed.settings.launchOfferActive
+              : seed.settings.launchOfferActive,
+          launchOfferLabel:
+            typeof parsed.settings?.launchOfferLabel === 'string' &&
+            parsed.settings.launchOfferLabel.trim().length > 0
+              ? parsed.settings.launchOfferLabel
+              : seed.settings.launchOfferLabel,
+          priceFilterThresholds:
+            Array.isArray(parsed.settings?.priceFilterThresholds) &&
+            parsed.settings.priceFilterThresholds.length === 2 &&
+            Number.isFinite(Number(parsed.settings.priceFilterThresholds[0])) &&
+            Number.isFinite(Number(parsed.settings.priceFilterThresholds[1]))
+              ? [
+                  Math.max(0, Math.round(Number(parsed.settings.priceFilterThresholds[0]))),
+                  Math.max(
+                    Math.max(0, Math.round(Number(parsed.settings.priceFilterThresholds[0]))) + 1,
+                    Math.round(Number(parsed.settings.priceFilterThresholds[1])),
+                  ),
+                ]
+              : seed.settings.priceFilterThresholds,
           rules: {
             ...seed.settings.rules,
             ...(parsed.settings?.rules ?? {}),

@@ -21,6 +21,7 @@ export interface ServiceItem {
   description: string;
   durationMin: number;
   price: number;
+  originalPrice?: number;
   modelModeEnabled: boolean;
   modelPrice?: number;
   isModelOnly?: boolean;
@@ -149,6 +150,9 @@ export interface StudioSettings {
   adminPassword: string;
   slotIntervalMin: number;
   categories?: string[];
+  launchOfferActive?: boolean;
+  launchOfferLabel?: string;
+  priceFilterThresholds?: [number, number];
   rules: SalonRules;
   weeklySchedule: WorkingDaySchedule[];
 }

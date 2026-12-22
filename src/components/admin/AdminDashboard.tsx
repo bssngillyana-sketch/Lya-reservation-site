@@ -38,6 +38,7 @@ interface AdminDashboardProps {
   onRemoveBlock: (blockId: string) => void;
   onUpsertService: (service: ServiceItem) => void;
   onDeleteService: (serviceId: string) => void;
+  onDeleteCategory?: (category: string) => void;
   onUpsertAddon: (addon: AddonOption) => void;
   onDeleteAddon: (addonId: string) => void;
   onUpsertGalleryItem: (item: GalleryItem) => void;
@@ -65,6 +66,7 @@ export function AdminDashboard({
   onRemoveBlock,
   onUpsertService,
   onDeleteService,
+  onDeleteCategory,
   onUpsertAddon,
   onDeleteAddon,
   onUpsertGalleryItem,
@@ -80,15 +82,22 @@ export function AdminDashboard({
   const [tab, setTab] = useState<AdminTab>('requests');
   const [syncing, setSyncing] = useState(false);
   const [syncedOk, setSyncedOk] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
 
   const handlePublish = async () => {
     if (!onPublishCatalog || syncing) return;
     setSyncing(true);
     setSyncedOk(false);
+    setSyncError(null);
     try {
       await onPublishCatalog();
       setSyncedOk(true);
       setTimeout(() => setSyncedOk(false), 3000);
+    } catch (err) {
+      console.error('Publish error:', err);
+      setSyncError(
+        'La synchronisation a échoué. Vérifiez votre connexion puis réessayez.',
+      );
     } finally {
       setSyncing(false);
     }
@@ -145,6 +154,22 @@ export function AdminDashboard({
           </button>
         </div>
       </div>
+
+      {syncError && (
+        <div
+          role="alert"
+          className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800 flex items-center justify-between gap-3"
+        >
+          <span>{syncError}</span>
+          <button
+            type="button"
+            onClick={() => setSyncError(null)}
+            className="font-semibold text-red-700 hover:underline cursor-pointer shrink-0"
+          >
+            Fermer
+          </button>
+        </div>
+      )}
 
       {/* Concise typographic stats strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -248,6 +273,7 @@ export function AdminDashboard({
           gallery={state.gallery}
           onUpsertService={onUpsertService}
           onDeleteService={onDeleteService}
+          onDeleteCategory={onDeleteCategory}
           onUpsertAddon={onUpsertAddon}
           onDeleteAddon={onDeleteAddon}
           onUpsertGalleryItem={onUpsertGalleryItem}

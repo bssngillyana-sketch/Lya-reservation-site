@@ -8,12 +8,37 @@ export interface FilterOption<T extends string> {
   label: string;
 }
 
-export const PRICE_FILTER_OPTIONS: FilterOption<PriceRangeFilter>[] = [
-  { value: 'all', label: 'Tous' },
-  { value: 'under_45', label: '≤ 45 €' },
-  { value: '46_to_60', label: '46–60 €' },
-  { value: 'over_60', label: '> 60 €' },
-];
+export const DEFAULT_PRICE_FILTER_THRESHOLDS: [number, number] = [45, 60];
+
+export function normalizePriceThresholds(
+  thresholds?: [number, number],
+): [number, number] {
+  if (!thresholds || !Array.isArray(thresholds) || thresholds.length !== 2) {
+    return DEFAULT_PRICE_FILTER_THRESHOLDS;
+  }
+  const rawLow = Number(thresholds[0]);
+  const rawHigh = Number(thresholds[1]);
+  const low = Number.isFinite(rawLow) ? Math.max(0, Math.round(rawLow)) : DEFAULT_PRICE_FILTER_THRESHOLDS[0];
+  const candidateHigh = Number.isFinite(rawHigh)
+    ? Math.max(0, Math.round(rawHigh))
+    : DEFAULT_PRICE_FILTER_THRESHOLDS[1];
+  const high = candidateHigh > low ? candidateHigh : low + 1;
+  return [low, high];
+}
+
+export function getPriceFilterOptions(
+  thresholds?: [number, number],
+): FilterOption<PriceRangeFilter>[] {
+  const [low, high] = normalizePriceThresholds(thresholds);
+  return [
+    { value: 'all', label: 'Tous' },
+    { value: 'under_45', label: `≤ ${low} €` },
+    { value: '46_to_60', label: `${low + 1}–${high} €` },
+    { value: 'over_60', label: `> ${high} €` },
+  ];
+}
+
+export const PRICE_FILTER_OPTIONS: FilterOption<PriceRangeFilter>[] = getPriceFilterOptions();
 
 export const DURATION_FILTER_OPTIONS: FilterOption<DurationRangeFilter>[] = [
   { value: 'all', label: 'Toutes' },
@@ -29,15 +54,20 @@ export interface CatalogFilterCriteria {
   durationRange: DurationRangeFilter;
 }
 
-export function matchesPriceRange(price: number, range: PriceRangeFilter): boolean {
+export function matchesPriceRange(
+  price: number,
+  range: PriceRangeFilter,
+  thresholds?: [number, number],
+): boolean {
   if (!Number.isFinite(price)) return range === 'all';
+  const [low, high] = normalizePriceThresholds(thresholds);
   switch (range) {
     case 'under_45':
-      return price <= 45;
+      return price <= low;
     case '46_to_60':
-      return price > 45 && price <= 60;
+      return price > low && price <= high;
     case 'over_60':
-      return price > 60;
+      return price > high;
     case 'all':
     default:
       return true;
@@ -71,13 +101,14 @@ export function hasActiveCatalogFilter(criteria: CatalogFilterCriteria): boolean
 export function filterCatalogServices(
   services: ServiceItem[],
   criteria: CatalogFilterCriteria,
+  thresholds?: [number, number],
 ): ServiceItem[] {
   const normalizedQuery = criteria.searchQuery.trim().toLowerCase();
 
   return services.filter((service) => {
     if (!service.visible) return false;
     if (criteria.category !== 'Toutes' && service.category !== criteria.category) return false;
-    if (!matchesPriceRange(service.price, criteria.priceRange)) return false;
+    if (!matchesPriceRange(service.price, criteria.priceRange, thresholds)) return false;
     if (!matchesDurationRange(service.durationMin, criteria.durationRange)) return false;
     if (!normalizedQuery) return true;
     return (
@@ -92,16 +123,18 @@ export function countServicesForPriceRange(
   services: ServiceItem[],
   criteria: Omit<CatalogFilterCriteria, 'priceRange'>,
   range: PriceRangeFilter,
+  thresholds?: [number, number],
 ): number {
-  return filterCatalogServices(services, { ...criteria, priceRange: range }).length;
+  return filterCatalogServices(services, { ...criteria, priceRange: range }, thresholds).length;
 }
 
 export function countServicesForDurationRange(
   services: ServiceItem[],
   criteria: Omit<CatalogFilterCriteria, 'durationRange'>,
   range: DurationRangeFilter,
+  thresholds?: [number, number],
 ): number {
-  return filterCatalogServices(services, { ...criteria, durationRange: range }).length;
+  return filterCatalogServices(services, { ...criteria, durationRange: range }, thresholds).length;
 }
 
 export type CatalogSortOption =

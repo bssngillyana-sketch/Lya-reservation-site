@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Eye, EyeOff, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import {
   AddonOption,
@@ -9,6 +9,7 @@ import {
   StudioSettings,
 } from '../../types/salon';
 import { formatDuration, formatPrice } from '../../lib/availability';
+import { getPriceFilterOptions, normalizePriceThresholds } from '../../lib/catalogFilters';
 import { UploadSlot } from '../UploadSlot';
 
 interface AdminCatalogTabProps {
@@ -18,6 +19,7 @@ interface AdminCatalogTabProps {
   gallery: GalleryItem[];
   onUpsertService: (service: ServiceItem) => void;
   onDeleteService: (serviceId: string) => void;
+  onDeleteCategory?: (category: string) => void;
   onUpsertAddon: (addon: AddonOption) => void;
   onDeleteAddon: (addonId: string) => void;
   onUpsertGalleryItem: (item: GalleryItem) => void;
@@ -33,6 +35,7 @@ export function AdminCatalogTab({
   gallery,
   onUpsertService,
   onDeleteService,
+  onDeleteCategory,
   onUpsertAddon,
   onDeleteAddon,
   onUpsertGalleryItem,
@@ -70,15 +73,61 @@ export function AdminCatalogTab({
   const [galNewCatOpen, setGalNewCatOpen] = useState(false);
   const [galNewCatInput, setGalNewCatInput] = useState('');
   const [catBarInput, setCatBarInput] = useState('');
+  const [confirmDeleteCat, setConfirmDeleteCat] = useState<string | null>(null);
+  const [savedLowThreshold, savedHighThreshold] = normalizePriceThresholds(
+    settings.priceFilterThresholds,
+  );
+  const [lowThresholdDraft, setLowThresholdDraft] = useState(String(savedLowThreshold));
+  const [highThresholdDraft, setHighThresholdDraft] = useState(String(savedHighThreshold));
+
+  useEffect(() => {
+    setLowThresholdDraft(String(savedLowThreshold));
+    setHighThresholdDraft(String(savedHighThreshold));
+  }, [savedLowThreshold, savedHighThreshold]);
+
+  const commitThresholds = (rawLow: string, rawHigh: string) => {
+    const parsedLow = Number(rawLow);
+    const parsedHigh = Number(rawHigh);
+    const [nextLow, nextHigh] = normalizePriceThresholds([
+      Number.isFinite(parsedLow) ? parsedLow : savedLowThreshold,
+      Number.isFinite(parsedHigh) ? parsedHigh : savedHighThreshold,
+    ]);
+    setLowThresholdDraft(String(nextLow));
+    setHighThresholdDraft(String(nextHigh));
+    onUpdateSettings({ priceFilterThresholds: [nextLow, nextHigh] });
+  };
+  const [savedLowThreshold, savedHighThreshold] = normalizePriceThresholds(
+    settings.priceFilterThresholds,
+  );
+  const [lowThresholdDraft, setLowThresholdDraft] = useState(String(savedLowThreshold));
+  const [highThresholdDraft, setHighThresholdDraft] = useState(String(savedHighThreshold));
+
+  useEffect(() => {
+    setLowThresholdDraft(String(savedLowThreshold));
+    setHighThresholdDraft(String(savedHighThreshold));
+  }, [savedLowThreshold, savedHighThreshold]);
+
+  const commitThresholds = (rawLow: string, rawHigh: string) => {
+    const parsedLow = Number(rawLow);
+    const parsedHigh = Number(rawHigh);
+    const [nextLow, nextHigh] = normalizePriceThresholds([
+      Number.isFinite(parsedLow) ? parsedLow : savedLowThreshold,
+      Number.isFinite(parsedHigh) ? parsedHigh : savedHighThreshold,
+    ]);
+    setLowThresholdDraft(String(nextLow));
+    setHighThresholdDraft(String(nextHigh));
+    onUpdateSettings({ priceFilterThresholds: [nextLow, nextHigh] });
+  };
 
   // New Service form
   const [srvKind, setSrvKind] = useState<'standard' | 'model'>('standard');
   const [srvName, setSrvName] = useState('');
   const [srvCat, setSrvCat] = useState<NailCategory>(categories[0] ?? 'Gel-X');
-  const [srvPrice, setSrvPrice] = useState('45');
+  const [srvPrice, setSrvPrice] = useState('35');
+  const [srvOriginalPrice, setSrvOriginalPrice] = useState('');
   const [srvDuration, setSrvDuration] = useState('75');
   const [srvModelEnabled, setSrvModelEnabled] = useState(false);
-  const [srvModelPrice, setSrvModelPrice] = useState('30');
+  const [srvModelPrice, setSrvModelPrice] = useState('25');
   const [srvDesc, setSrvDesc] = useState('');
   const [srvImage, setSrvImage] = useState<string | undefined>(undefined);
   const [srvAddedMsg, setSrvAddedMsg] = useState(false);
@@ -124,6 +173,7 @@ export function AdminCatalogTab({
     e.preventDefault();
     if (!srvName.trim()) return;
     const isModelOnly = srvKind === 'model';
+    const parsedOriginal = srvOriginalPrice.trim() ? Number(srvOriginalPrice) : undefined;
     onUpsertService({
       id: '',
       name: srvName.trim(),
@@ -133,15 +183,21 @@ export function AdminCatalogTab({
         (isModelOnly
           ? 'Pose à tarif modèle (photo avant/après possible).'
           : 'Pose soignée et finitions brillantes.'),
-      durationMin: Number(srvDuration) || 60,
-      price: Number(srvPrice) || (isModelOnly ? 30 : 45),
+      durationMin: Math.max(10, Number(srvDuration) || 60),
+      price: Math.max(0, Number(srvPrice) || 0),
+      originalPrice:
+        parsedOriginal !== undefined && Number.isFinite(parsedOriginal) && parsedOriginal > 0
+          ? Math.max(0, parsedOriginal)
+          : undefined,
       isModelOnly,
       modelModeEnabled: !isModelOnly && srvModelEnabled,
-      modelPrice: !isModelOnly && srvModelEnabled ? Number(srvModelPrice) || 25 : undefined,
+      modelPrice:
+        !isModelOnly && srvModelEnabled ? Math.max(0, Number(srvModelPrice) || 0) : undefined,
       visible: true,
       image: srvImage,
     });
     setSrvName('');
+    setSrvOriginalPrice('');
     setSrvDesc('');
     setSrvImage(undefined);
     setSrvAddedMsg(true);
@@ -217,6 +273,116 @@ export function AdminCatalogTab({
       {/* SERVICES */}
       {section === 'services' && (
         <div className="space-y-5">
+          {/* LAUNCH OFFER & PRICE FILTER BRACKETS */}
+          {(() => {
+            const [lowThreshold, highThreshold] = normalizePriceThresholds(
+              settings.priceFilterThresholds,
+            );
+            const previewOptions = getPriceFilterOptions([lowThreshold, highThreshold]).slice(1);
+            return (
+              <div className="rounded-[24px] border border-[#EBCAD8] bg-[#FCF4F7]/65 p-4 sm:p-5 space-y-4 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-display text-2xl text-zinc-900">
+                      Offre de lancement & filtres de prix
+                    </h3>
+                    <p className="text-[11px] text-zinc-600 mt-0.5">
+                      Modifiez librement le libellé affiché et les tranches du filtre Budget côté cliente.
+                    </p>
+                  </div>
+                  <label className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white border border-black/10 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(settings.launchOfferActive)}
+                      onChange={(e) =>
+                        onUpdateSettings({ launchOfferActive: e.target.checked })
+                      }
+                      className="accent-[#A95E76] w-4 h-4"
+                    />
+                    <span className="font-medium text-zinc-800">Offre de lancement active</span>
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <label className="block sm:col-span-1">
+                    <span className="text-[11px] font-medium text-zinc-700">
+                      Texte de l’offre
+                    </span>
+                    <input
+                      type="text"
+                      placeholder="Offre de lancement"
+                      value={settings.launchOfferLabel ?? 'Offre de lancement'}
+                      onChange={(e) =>
+                        onUpdateSettings({ launchOfferLabel: e.target.value })
+                      }
+                      className="mt-1 w-full rounded-xl border border-black/12 bg-white px-3 py-2"
+                    />
+                  </label>
+
+                  <label className="block">
+                    <span className="text-[11px] font-medium text-zinc-700">
+                      Palier Budget 1 (€)
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={1999}
+                      value={lowThresholdDraft}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setLowThresholdDraft(val);
+                        const num = Number(val);
+                        if (val.trim() !== '' && Number.isFinite(num) && num >= 0 && num < highThreshold) {
+                          onUpdateSettings({
+                            priceFilterThresholds: [Math.round(num), highThreshold],
+                          });
+                        }
+                      }}
+                      onBlur={() => commitThresholds(lowThresholdDraft, highThresholdDraft)}
+                      className="mt-1 w-full rounded-xl border border-black/12 bg-white px-3 py-2 tabular-nums"
+                    />
+                  </label>
+
+                  <label className="block">
+                    <span className="text-[11px] font-medium text-zinc-700">
+                      Palier Budget 2 (€)
+                    </span>
+                    <input
+                      type="number"
+                      min={lowThreshold + 1}
+                      max={2000}
+                      value={highThresholdDraft}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setHighThresholdDraft(val);
+                        const num = Number(val);
+                        if (val.trim() !== '' && Number.isFinite(num) && num > lowThreshold) {
+                          onUpdateSettings({
+                            priceFilterThresholds: [lowThreshold, Math.round(num)],
+                          });
+                        }
+                      }}
+                      onBlur={() => commitThresholds(lowThresholdDraft, highThresholdDraft)}
+                      className="mt-1 w-full rounded-xl border border-black/12 bg-white px-3 py-2 tabular-nums"
+                    />
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-600 pt-1">
+                  <span>Aperçu filtres Budget :</span>
+                  {previewOptions.map((opt) => (
+                    <span
+                      key={opt.value}
+                      className="px-2.5 py-1 rounded-full bg-white border border-black/8 font-medium text-zinc-800 tabular-nums"
+                    >
+                      {opt.label}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
+
           <form
             onSubmit={handleAddService}
             className="rounded-[24px] border border-black/8 bg-white p-5 space-y-4"
@@ -364,16 +530,29 @@ export function AdminCatalogTab({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <label className="block">
                     <span className="text-[11px] font-medium text-zinc-600">
-                      {srvKind === 'model' ? 'Tarif modèle (€)' : 'Prix (€)'}
+                      {srvKind === 'model' ? 'Tarif modèle (€)' : 'Prix / lancement (€)'}
                     </span>
                     <input
                       type="number"
-                      min={5}
+                      min={0}
                       value={srvPrice}
                       onChange={(e) => setSrvPrice(e.target.value)}
+                      className="mt-1 w-full rounded-xl border border-black/12 px-3 py-2 tabular-nums"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-[11px] font-medium text-zinc-600">
+                      Prix de base barré (€)
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      placeholder="Ex. 45 (optionnel)"
+                      value={srvOriginalPrice}
+                      onChange={(e) => setSrvOriginalPrice(e.target.value)}
                       className="mt-1 w-full rounded-xl border border-black/12 px-3 py-2 tabular-nums"
                     />
                   </label>
@@ -381,7 +560,7 @@ export function AdminCatalogTab({
                     <span className="text-[11px] font-medium text-zinc-600">Durée (min)</span>
                     <input
                       type="number"
-                      min={15}
+                      min={10}
                       step={5}
                       value={srvDuration}
                       onChange={(e) => setSrvDuration(e.target.value)}
@@ -422,7 +601,7 @@ export function AdminCatalogTab({
                       <span className="text-zinc-500">Prix modèle :</span>
                       <input
                         type="number"
-                        min={5}
+                        min={0}
                         value={srvModelPrice}
                         onChange={(e) => setSrvModelPrice(e.target.value)}
                         className="w-20 rounded-lg border border-[#D9A7BA] px-2.5 py-1.5 tabular-nums"
@@ -475,26 +654,71 @@ export function AdminCatalogTab({
             </div>
             <div className="flex flex-wrap gap-2">
               {categories.map((cat) => {
-                const usedCount =
-                  services.filter((s) => s.category === cat).length +
-                  gallery.filter((g) => g.category === cat).length;
+                const srvCount = services.filter((s) => s.category === cat).length;
+                const galCount = gallery.filter((g) => g.category === cat).length;
+                const usedCount = srvCount + galCount;
+                const isConfirming = confirmDeleteCat === cat;
+
                 return (
-                  <span
+                  <div
                     key={cat}
-                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FAF2F5] border border-[#EBCAD8]/70 text-[11px] font-medium text-zinc-800"
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-medium ${
+                      isConfirming
+                        ? 'bg-red-50 border-red-200 text-red-800'
+                        : 'bg-[#FAF2F5] border-[#EBCAD8]/70 text-zinc-800'
+                    }`}
                   >
-                    <span>{cat}</span>
-                    {usedCount === 0 && categories.length > 1 && (
+                    <span>
+                      {cat}
+                      {srvCount > 0 ? ` (${srvCount})` : ''}
+                    </span>
+                    {categories.length > 1 && usedCount === 0 && (
                       <button
                         type="button"
                         onClick={() => removeCategory(cat)}
                         title={`Supprimer ${cat}`}
+                        aria-label={`Supprimer ${cat}`}
                         className="text-zinc-400 hover:text-red-600 cursor-pointer"
                       >
                         <X className="w-3 h-3" />
                       </button>
                     )}
-                  </span>
+                    {categories.length > 1 && usedCount > 0 && onDeleteCategory && !isConfirming && (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteCat(cat)}
+                        title={`Retirer ${cat} et ses prestations`}
+                        className="text-zinc-400 hover:text-red-600 cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    )}
+                    {isConfirming && onDeleteCategory && (
+                      <div className="inline-flex items-center gap-1.5 ml-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onDeleteCategory(cat);
+                            setConfirmDeleteCat(null);
+                            if (srvCat === cat) {
+                              const fallback = categories.find((c) => c !== cat);
+                              if (fallback) setSrvCat(fallback);
+                            }
+                          }}
+                          className="px-2 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-semibold cursor-pointer"
+                        >
+                          Supprimer
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteCat(null)}
+                          className="text-[10px] text-zinc-600 hover:underline cursor-pointer"
+                        >
+                          Annuler
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 );
               })}
             </div>
@@ -614,10 +838,11 @@ export function AdminCatalogTab({
                       <button
                         type="button"
                         onClick={() => onDeleteService(srv.id)}
-                        title="Supprimer"
-                        className="p-2 rounded-full border border-black/10 text-zinc-400 hover:text-red-600 cursor-pointer"
+                        title={`Supprimer ${srv.name}`}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-red-200/80 bg-white text-red-700 hover:bg-red-50 text-[11px] font-medium cursor-pointer transition-colors"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
+                        <span>Supprimer</span>
                       </button>
                     </div>
                   </div>
@@ -626,11 +851,34 @@ export function AdminCatalogTab({
                       <span className="text-zinc-500">Prix :</span>
                       <input
                         type="number"
+                        min={0}
                         value={srv.price}
                         onChange={(e) =>
-                          onUpsertService({ ...srv, price: Number(e.target.value) || 0 })
+                          onUpsertService({
+                            ...srv,
+                            price: Math.max(0, Number(e.target.value) || 0),
+                          })
                         }
                         className="w-20 rounded-lg border border-black/12 px-2 py-1 tabular-nums"
+                      />
+                      <span>€</span>
+                    </label>
+                    <label className="inline-flex items-center gap-1.5">
+                      <span className="text-zinc-500">Prix barré :</span>
+                      <input
+                        type="number"
+                        min={0}
+                        placeholder="Optionnel"
+                        value={srv.originalPrice ?? ''}
+                        onChange={(e) => {
+                          const raw = e.target.value.trim();
+                          const nextVal = raw ? Math.max(0, Number(raw) || 0) : undefined;
+                          onUpsertService({
+                            ...srv,
+                            originalPrice: nextVal && nextVal > 0 ? nextVal : undefined,
+                          });
+                        }}
+                        className="w-24 rounded-lg border border-black/12 px-2 py-1 tabular-nums"
                       />
                       <span>€</span>
                     </label>
@@ -638,12 +886,13 @@ export function AdminCatalogTab({
                       <span className="text-zinc-500">Durée :</span>
                       <input
                         type="number"
+                        min={10}
                         step={5}
                         value={srv.durationMin}
                         onChange={(e) =>
                           onUpsertService({
                             ...srv,
-                            durationMin: Number(e.target.value) || 30,
+                            durationMin: Math.max(10, Number(e.target.value) || 30),
                           })
                         }
                         className="w-20 rounded-lg border border-black/12 px-2 py-1 tabular-nums"
@@ -658,7 +907,7 @@ export function AdminCatalogTab({
                           onUpsertService({
                             ...srv,
                             modelModeEnabled: e.target.checked,
-                            modelPrice: srv.modelPrice ?? Math.max(20, srv.price - 15),
+                            modelPrice: srv.modelPrice ?? Math.max(0, srv.price - 10),
                           })
                         }
                         className="accent-[#A95E76]"
@@ -666,17 +915,21 @@ export function AdminCatalogTab({
                       <span className="text-zinc-600">Modèle :</span>
                     </label>
                     {srv.modelModeEnabled && (
-                      <input
-                        type="number"
-                        value={srv.modelPrice ?? 30}
-                        onChange={(e) =>
-                          onUpsertService({
-                            ...srv,
-                            modelPrice: Number(e.target.value) || 0,
-                          })
-                        }
-                        className="w-20 rounded-lg border border-[#D9A7BA] px-2 py-1 tabular-nums"
-                      />
+                      <label className="inline-flex items-center gap-1">
+                        <input
+                          type="number"
+                          min={0}
+                          value={srv.modelPrice ?? 25}
+                          onChange={(e) =>
+                            onUpsertService({
+                              ...srv,
+                              modelPrice: Math.max(0, Number(e.target.value) || 0),
+                            })
+                          }
+                          className="w-20 rounded-lg border border-[#D9A7BA] px-2 py-1 tabular-nums"
+                        />
+                        <span>€</span>
+                      </label>
                     )}
                   </div>
                 </div>
