@@ -96,28 +96,6 @@ export function AdminCatalogTab({
     setHighThresholdDraft(String(nextHigh));
     onUpdateSettings({ priceFilterThresholds: [nextLow, nextHigh] });
   };
-  const [savedLowThreshold, savedHighThreshold] = normalizePriceThresholds(
-    settings.priceFilterThresholds,
-  );
-  const [lowThresholdDraft, setLowThresholdDraft] = useState(String(savedLowThreshold));
-  const [highThresholdDraft, setHighThresholdDraft] = useState(String(savedHighThreshold));
-
-  useEffect(() => {
-    setLowThresholdDraft(String(savedLowThreshold));
-    setHighThresholdDraft(String(savedHighThreshold));
-  }, [savedLowThreshold, savedHighThreshold]);
-
-  const commitThresholds = (rawLow: string, rawHigh: string) => {
-    const parsedLow = Number(rawLow);
-    const parsedHigh = Number(rawHigh);
-    const [nextLow, nextHigh] = normalizePriceThresholds([
-      Number.isFinite(parsedLow) ? parsedLow : savedLowThreshold,
-      Number.isFinite(parsedHigh) ? parsedHigh : savedHighThreshold,
-    ]);
-    setLowThresholdDraft(String(nextLow));
-    setHighThresholdDraft(String(nextHigh));
-    onUpdateSettings({ priceFilterThresholds: [nextLow, nextHigh] });
-  };
 
   // New Service form
   const [srvKind, setSrvKind] = useState<'standard' | 'model'>('standard');

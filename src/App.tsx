@@ -863,33 +863,6 @@ export default function App() {
                       );
                     }
                   }}
-                  onDeleteCategory={(cat) => {
-                    const servicesToRemove = state.services.filter((s) => s.category === cat);
-                    const nextServices = state.services.filter((s) => s.category !== cat);
-                    const nextGallery = state.gallery.filter((g) => g.category !== cat);
-                    const currentCats =
-                      state.settings.categories && state.settings.categories.length > 0
-                        ? state.settings.categories
-                        : ['Gel-X', 'Polygel', 'Manucure Russe', 'Nail Art Douyin'];
-                    const nextCategories = currentCats.filter((c) => c !== cat);
-                    const next: SalonState = {
-                      ...state,
-                      services: nextServices,
-                      gallery: nextGallery,
-                      settings: {
-                        ...state.settings,
-                        categories: nextCategories.length > 0 ? nextCategories : ['Gel-X'],
-                      },
-                    };
-                    salonRepo.saveState(next);
-                    setState(next);
-                    syncConfig(next);
-                    for (const srv of servicesToRemove) {
-                      void deleteStudioServiceFromFirestore(srv.id).catch((err) =>
-                        console.warn('Unable to delete service:', err),
-                      );
-                    }
-                  }}
                   onUpsertAddon={(addon) => {
                     const next = salonRepo.upsertAddon(state, addon);
                     setState(next);
