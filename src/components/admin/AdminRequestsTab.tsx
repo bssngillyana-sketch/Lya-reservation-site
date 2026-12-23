@@ -1,18 +1,22 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Check,
   Clock,
+  Copy,
   Image as ImageIcon,
   Instagram,
   MessageSquare,
   Phone,
   X,
 } from 'lucide-react';
-import { BookingRecord } from '../../types/salon';
+import { BookingRecord, StudioSettings } from '../../types/salon';
 import { formatDateFr, formatDuration, formatPrice } from '../../lib/availability';
+import { buildClientConfirmationMessage, buildClientSmsHref } from '../../lib/bookingExtras';
+import { buildInstagramUrl } from '../SocialLinks';
 
 interface AdminRequestsTabProps {
   bookings: BookingRecord[];
+  settings: StudioSettings;
   onValidate: (bookingId: string) => void;
   onDecline: (bookingId: string, reason?: string) => void;
   onResolveChangeRequest: (bookingId: string, cancelBooking: boolean) => void;
@@ -20,6 +24,7 @@ interface AdminRequestsTabProps {
 
 export function AdminRequestsTab({
   bookings,
+  settings,
   onValidate,
   onDecline,
   onResolveChangeRequest,
@@ -27,10 +32,39 @@ export function AdminRequestsTab({
   const [zoomImage, setZoomImage] = useState<string | null>(null);
   const [declineTargetId, setDeclineTargetId] = useState<string | null>(null);
   const [declineReason, setDeclineReason] = useState('');
+  const [lastValidatedId, setLastValidatedId] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [expandedMsgId, setExpandedMsgId] = useState<string | null>(null);
 
   const pending = bookings
     .filter((b) => b.status === 'pending_deposit')
     .sort((a, b) => `${a.date}T${a.startTime}`.localeCompare(`${b.date}T${b.startTime}`));
+
+  const recentConfirmed = useMemo(() => {
+    const confirmed = bookings.filter((b) => b.status === 'confirmed');
+    return confirmed
+      .sort((a, b) => {
+        if (a.id === lastValidatedId) return -1;
+        if (b.id === lastValidatedId) return 1;
+        return `${a.date}T${a.startTime}`.localeCompare(`${b.date}T${b.startTime}`);
+      })
+      .slice(0, 6);
+  }, [bookings, lastValidatedId]);
+
+  const copyMessage = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const area = document.createElement('textarea');
+      area.value = text;
+      document.body.appendChild(area);
+      area.select();
+      document.execCommand('copy');
+      document.body.removeChild(area);
+    }
+    setCopiedId(id);
+    setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 2400);
+  };
 
   const changeRequests = bookings.filter((b) => b.changeRequest?.status === 'open');
 
@@ -183,7 +217,11 @@ export function AdminRequestsTab({
                     </button>
                     <button
                       type="button"
-                      onClick={() => onValidate(bk.id)}
+                      onClick={() => {
+                        setLastValidatedId(bk.id);
+                        setExpandedMsgId(bk.id);
+                        onValidate(bk.id);
+                      }}
                       className="py-2.5 rounded-full bg-[#1D6B42] text-white text-xs font-medium hover:bg-[#165534] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                     >
                       <Check className="w-3.5 h-3.5" />
@@ -243,6 +281,122 @@ export function AdminRequestsTab({
                 </div>
               </div>
             ))}
+          </div>
+        </section>
+      )}
+
+      {/* Pre-filled confirmation messages for validated bookings */}
+      {recentConfirmed.length > 0 && (
+        <section className="space-y-4">
+          <div>
+            <h2 className="font-display text-2xl sm:text-3xl text-zinc-900">
+              Confirmations à envoyer ({recentConfirmed.length})
+            </h2>
+            <p className="text-xs text-zinc-500 mt-0.5">
+              Message pré-rempli avec la date, l’acompte reçu, le solde sur place et l’adresse du studio.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {recentConfirmed.map((bk) => {
+              const message = buildClientConfirmationMessage(bk, settings);
+              const isJustValidated = bk.id === lastValidatedId;
+              const isExpanded = expandedMsgId === bk.id || isJustValidated;
+              const isCopied = copiedId === bk.id;
+              const remaining = Math.max(0, bk.totalPrice - bk.depositAmount);
+
+              return (
+                <article
+                  key={bk.id}
+                  className={`rounded-[24px] border p-5 space-y-3 ${
+                    isJustValidated
+                      ? 'border-[#B6E2C9] bg-[#F2FBF6]'
+                      : 'border-black/8 bg-white'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-mono text-[10px] text-zinc-400">
+                          {bk.reference}
+                        </span>
+                        {isJustValidated && (
+                          <span className="text-[10px] font-semibold text-[#1D6B42]">
+                            Validé à l’instant
+                          </span>
+                        )}
+                      </div>
+                      <h3 className="text-sm font-semibold text-zinc-900 mt-0.5">
+                        {bk.clientName}
+                      </h3>
+                      <p className="text-xs text-zinc-600 capitalize mt-0.5">
+                        {formatDateFr(bk.date)} · {bk.startTime}–{bk.endTime} · {bk.serviceName}
+                      </p>
+                    </div>
+                    <div className="text-right tabular-nums shrink-0 text-xs">
+                      <p className="font-semibold text-zinc-900">
+                        Reste {formatPrice(remaining)}
+                      </p>
+                      <p className="text-[11px] text-[#1D6B42]">
+                        Acompte {formatPrice(bk.depositAmount)}
+                      </p>
+                    </div>
+                  </div>
+
+                  {isExpanded && (
+                    <pre className="rounded-2xl bg-white/90 border border-black/8 p-3.5 text-xs text-zinc-700 whitespace-pre-wrap font-sans leading-relaxed">
+                      {message}
+                    </pre>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => void copyMessage(bk.id, message)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-zinc-900 text-white text-xs font-medium hover:bg-zinc-800 cursor-pointer"
+                    >
+                      {isCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{isCopied ? 'Copié' : 'Copier le message'}</span>
+                    </button>
+
+                    {bk.clientPhone && (
+                      <a
+                        href={buildClientSmsHref(message, bk.clientPhone)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-black/12 bg-white text-xs font-medium text-zinc-800 hover:bg-[#FCF3F7]"
+                      >
+                        <Phone className="w-3.5 h-3.5 text-[#A95E76]" />
+                        <span>SMS</span>
+                      </a>
+                    )}
+
+                    {bk.clientInstagram && (
+                      <a
+                        href={buildInstagramUrl(bk.clientInstagram)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => void copyMessage(bk.id, message)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-black/12 bg-white text-xs font-medium text-zinc-800 hover:bg-[#FCF3F7]"
+                      >
+                        <Instagram className="w-3.5 h-3.5 text-[#A95E76]" />
+                        <span>Instagram</span>
+                      </a>
+                    )}
+
+                    {!isJustValidated && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedMsgId((prev) => (prev === bk.id ? null : bk.id))
+                        }
+                        className="ml-auto text-[11px] font-medium text-zinc-500 hover:text-zinc-900 underline underline-offset-4 cursor-pointer"
+                      >
+                        {isExpanded ? 'Masquer' : 'Aperçu'}
+                      </button>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
           </div>
         </section>
       )}

@@ -602,6 +602,10 @@
         "launchOfferActive": { "type": "boolean" },
         "launchOfferLabel": { "type": "string", "minLength": 0, "maxLength": 80 },
         "priceFilterThresholds": { "type": "array" },
+        "paymentLink": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "paymentLinkLabel": { "type": "string", "minLength": 0, "maxLength": 60 },
+        "manualSlotsOnly": { "type": "boolean" },
+        "openSlots": { "type": "array" },
         "rules": { "type": "object" },
         "weeklySchedule": { "type": "array" },
         "blockedPeriods": { "type": "array" },
@@ -662,6 +666,74 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["bookingId", "date", "startTime", "endTime", "totalDurationMin", "status", "createdAt", "updatedAt"]
+    },
+    "StudioGalleryItem": {
+      "title": "StudioGalleryItem",
+      "description": "Réalisation publique de la galerie Art by Lya synchronisée en temps réel (sans donnée personnelle).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "caption": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "serviceId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "addonIds": { "type": "array" },
+        "visible": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "category", "caption", "serviceId", "addonIds", "visible", "updatedAt"]
+    },
+    "StudioMedia": {
+      "title": "StudioMedia",
+      "description": "Photo compressée du studio (bannière, prestation ou galerie) synchronisée en temps réel pour tous les appareils.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["hero", "banner", "service", "gallery"] },
+        "targetId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "dataUrl": {
+          "type": "string",
+          "minLength": 30,
+          "maxLength": 450000,
+          "pattern": "^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$"
+        },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "kind", "targetId", "dataUrl", "updatedAt"]
+    },
+    "StudioBookingMedia": {
+      "title": "StudioBookingMedia",
+      "description": "Photo d'inspiration privée jointe par la cliente à sa réservation (accès strict propriétaire ou admin).",
+      "type": "object",
+      "properties": {
+        "bookingId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dataUrl": {
+          "type": "string",
+          "minLength": 30,
+          "maxLength": 450000,
+          "pattern": "^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$"
+        },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["bookingId", "ownerUid", "dataUrl", "createdAt"]
+    },
+    "StudioClient": {
+      "title": "StudioClient",
+      "description": "Fiche CRM privée synchronisée (notes privées et points fidélité manuels), strictement réservée à l'administratrice.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "phone": { "type": "string", "minLength": 0, "maxLength": 30 },
+        "instagram": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "loyaltyPoints": { "type": "number" },
+        "completedVisits": { "type": "number" },
+        "privateNotes": { "type": "string", "minLength": 0, "maxLength": 1000 },
+        "createdAt": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "phone", "instagram", "loyaltyPoints", "completedVisits", "privateNotes", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -712,6 +784,22 @@
     "/studio_slots/{slotId}": {
       "schema": { "$ref": "#/entities/StudioSlot" },
       "description": "Créneaux occupés anonymisés pour calculer les disponibilités réelles"
+    },
+    "/studio_gallery/{itemId}": {
+      "schema": { "$ref": "#/entities/StudioGalleryItem" },
+      "description": "Métadonnées publiques de la galerie Art by Lya"
+    },
+    "/studio_media/{mediaId}": {
+      "schema": { "$ref": "#/entities/StudioMedia" },
+      "description": "Photos compressées publiques du studio Art by Lya (lecture libre, écriture admin)"
+    },
+    "/studio_booking_media/{bookingId}": {
+      "schema": { "$ref": "#/entities/StudioBookingMedia" },
+      "description": "Photos d'inspiration privées jointes aux réservations (propriétaire ou admin uniquement)"
+    },
+    "/studio_clients/{clientId}": {
+      "schema": { "$ref": "#/entities/StudioClient" },
+      "description": "Fiches CRM privées Art by Lya (notes privées et fidélité, admin uniquement)"
     }
   }
 }

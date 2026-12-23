@@ -19,12 +19,13 @@ import {
   StudioSettings,
   WorkingDaySchedule,
 } from '../../types/salon';
-import { formatPrice } from '../../lib/availability';
 import { AdminRequestsTab } from './AdminRequestsTab';
 import { AdminAgendaTab } from './AdminAgendaTab';
+import { ManualBookingFormPayload } from './AgendaBookingModal';
 import { AdminCatalogTab } from './AdminCatalogTab';
 import { AdminCRMTab } from './AdminCRMTab';
 import { AdminReviewsTab } from './AdminReviewsTab';
+import { AdminMonthlySummary } from './AdminMonthlySummary';
 
 interface AdminDashboardProps {
   state: SalonState;
@@ -32,6 +33,8 @@ interface AdminDashboardProps {
   onValidateBooking: (bookingId: string) => void;
   onDeclineBooking: (bookingId: string, reason?: string) => void;
   onCompleteBooking: (bookingId: string) => void;
+  onCreateManualBooking: (payload: ManualBookingFormPayload) => void;
+  onRescheduleBooking: (bookingId: string, newDate: string, newStartTime: string) => void;
   onResolveChangeRequest: (bookingId: string, cancelBooking: boolean) => void;
   onUpdateSchedule: (schedule: WorkingDaySchedule[]) => void;
   onAddBlock: (block: Omit<BlockedPeriod, 'id'>) => void;
@@ -60,6 +63,8 @@ export function AdminDashboard({
   onValidateBooking,
   onDeclineBooking,
   onCompleteBooking,
+  onCreateManualBooking,
+  onRescheduleBooking,
   onResolveChangeRequest,
   onUpdateSchedule,
   onAddBlock,
@@ -107,10 +112,6 @@ export function AdminDashboard({
   const openChangesCount = state.bookings.filter(
     (b) => b.changeRequest?.status === 'open',
   ).length;
-  const confirmedCount = state.bookings.filter((b) => b.status === 'confirmed').length;
-  const revenueConfirmed = state.bookings
-    .filter((b) => b.status === 'confirmed' || b.status === 'completed')
-    .reduce((acc, b) => acc + b.totalPrice, 0);
 
   return (
     <div className="space-y-7 pb-10">
@@ -171,33 +172,12 @@ export function AdminDashboard({
         </div>
       )}
 
-      {/* Concise typographic stats strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="rounded-2xl border border-black/8 bg-white px-4 py-3.5">
-          <p className="text-[11px] text-zinc-500">À valider</p>
-          <p className="font-display text-3xl text-[#A95E76] leading-tight tabular-nums mt-0.5">
-            {pendingCount + openChangesCount}
-          </p>
-        </div>
-        <div className="rounded-2xl border border-black/8 bg-white px-4 py-3.5">
-          <p className="text-[11px] text-zinc-500">RDV confirmés</p>
-          <p className="font-display text-3xl text-zinc-900 leading-tight tabular-nums mt-0.5">
-            {confirmedCount}
-          </p>
-        </div>
-        <div className="rounded-2xl border border-black/8 bg-white px-4 py-3.5">
-          <p className="text-[11px] text-zinc-500">Clientes</p>
-          <p className="font-display text-3xl text-zinc-900 leading-tight tabular-nums mt-0.5">
-            {state.clients.length}
-          </p>
-        </div>
-        <div className="rounded-2xl border border-black/8 bg-white px-4 py-3.5">
-          <p className="text-[11px] text-zinc-500">CA confirmé / réalisé</p>
-          <p className="font-display text-3xl text-zinc-900 leading-tight tabular-nums mt-0.5">
-            {formatPrice(revenueConfirmed)}
-          </p>
-        </div>
-      </div>
+      {/* Month-selectable studio summary */}
+      <AdminMonthlySummary
+        bookings={state.bookings}
+        pendingTotalCount={pendingCount + openChangesCount}
+        clientsCount={state.clients.length}
+      />
 
       {/* Admin Tabs */}
       <nav className="flex items-center gap-2 overflow-x-auto pb-1 -mx-1 px-1">
@@ -246,6 +226,7 @@ export function AdminDashboard({
       {tab === 'requests' && (
         <AdminRequestsTab
           bookings={state.bookings}
+          settings={state.settings}
           onValidate={onValidateBooking}
           onDecline={onDeclineBooking}
           onResolveChangeRequest={onResolveChangeRequest}
@@ -257,9 +238,15 @@ export function AdminDashboard({
           bookings={state.bookings}
           schedule={state.settings.weeklySchedule}
           blockedPeriods={state.blockedPeriods}
+          settings={state.settings}
+          services={state.services}
+          addons={state.addons}
           onValidate={onValidateBooking}
           onComplete={onCompleteBooking}
+          onCreateManualBooking={onCreateManualBooking}
+          onRescheduleBooking={onRescheduleBooking}
           onUpdateSchedule={onUpdateSchedule}
+          onUpdateSettings={onUpdateSettings}
           onAddBlock={onAddBlock}
           onRemoveBlock={onRemoveBlock}
         />

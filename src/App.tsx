@@ -13,8 +13,15 @@ import {
   X,
 } from 'lucide-react';
 import { SocialPillLinks } from './components/SocialLinks';
-import { BookingRecord, CreateBookingInput, CreateReviewInput, SalonState } from './types/salon';
+import {
+  BookingRecord,
+  ClientCRM,
+  CreateBookingInput,
+  CreateReviewInput,
+  SalonState,
+} from './types/salon';
 import { salonRepo } from './lib/repository';
+import { minutesToTime, timeToMinutes } from './lib/availability';
 import { canReviewBooking, computeReviewStats, formatRatingFr, mergeReviews } from './lib/reviews';
 import {
   auth,
@@ -29,18 +36,32 @@ import {
 } from './lib/firebase';
 import {
   createStudioBookingInFirestore,
+  deleteStudioGalleryItemFromFirestore,
+  deleteStudioMediaFromFirestore,
   deleteStudioServiceFromFirestore,
+  getStudioMediaId,
   pushInitialStudioCatalog,
+  rescheduleStudioBookingInFirestore,
+  saveStudioClientToFirestore,
   saveStudioConfigToFirestore,
+  saveStudioGalleryItemToFirestore,
+  saveStudioMediaToFirestore,
   saveStudioServiceToFirestore,
+  StudioMediaKind,
+  StudioMediaRecord,
   StudioSlotRecord,
   submitStudioBookingChangeRequestInFirestore,
+  subscribeStudioBookingMedia,
   subscribeStudioBookings,
+  subscribeStudioClients,
   subscribeStudioConfig,
+  subscribeStudioGallery,
+  subscribeStudioMedia,
   subscribeStudioServices,
   subscribeStudioSlots,
   updateStudioBookingStatusInFirestore,
 } from './lib/studioSync';
+import { deriveClientsWithBookings } from './lib/bookingExtras';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -49,6 +70,7 @@ import { CatalogGalleryView } from './components/client/CatalogGalleryView';
 import { MyBookingsView } from './components/client/MyBookingsView';
 import { BookingTunnel } from './components/client/BookingTunnel';
 import { AdminDashboard } from './components/admin/AdminDashboard';
+import { ManualBookingFormPayload } from './components/admin/AgendaBookingModal';
 
 type AppMode = 'client' | 'admin';
 type ClientTab = 'catalog' | 'appointments';
@@ -77,12 +99,26 @@ export default function App() {
   const [pendingIntent, setPendingIntent] = useState<PendingIntent>(null);
   const [studioSlots, setStudioSlots] = useState<StudioSlotRecord[]>([]);
   const [remoteBookings, setRemoteBookings] = useState<BookingRecord[]>([]);
+  const [bookingMediaById, setBookingMediaById] = useState<Record<string, string>>({});
+  const [remoteClients, setRemoteClients] = useState<ClientCRM[]>([]);
+  const [studioMedia, setStudioMedia] = useState<Record<string, StudioMediaRecord>>({});
+  const [mediaSyncError, setMediaSyncError] = useState<string | null>(null);
   const [scrolled, setScrolled] = useState(false);
+  const clientNoteSaveTimerRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const pendingProfileInfoRef = useRef<{
     displayName?: string;
     phone?: string;
     instagram?: string;
   }>({});
+
+  useEffect(() => {
+    const timers = clientNoteSaveTimerRef.current;
+    return () => {
+      for (const timer of Object.values(timers)) {
+        clearTimeout(timer);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     void testConnection();
@@ -101,6 +137,8 @@ export default function App() {
       setMode('client');
       setUserProfile(null);
       setRemoteBookings([]);
+      setBookingMediaById({});
+      setRemoteClients([]);
       setAuthReady(true);
       return;
     }
@@ -131,6 +169,8 @@ export default function App() {
         setMode('client');
         setClientTab('catalog');
         setRemoteBookings([]);
+        setBookingMediaById({});
+        setRemoteClients([]);
         setAuthReady(true);
         return;
       }
@@ -219,6 +259,15 @@ export default function App() {
                   : prev.settings.launchOfferLabel,
               priceFilterThresholds:
                 config.priceFilterThresholds ?? prev.settings.priceFilterThresholds,
+              paymentLink: config.paymentLink ?? prev.settings.paymentLink,
+              paymentLinkLabel: config.paymentLinkLabel ?? prev.settings.paymentLinkLabel,
+              manualSlotsOnly:
+                typeof config.manualSlotsOnly === 'boolean'
+                  ? config.manualSlotsOnly
+                  : prev.settings.manualSlotsOnly ?? true,
+              openSlots: Array.isArray(config.openSlots)
+                ? config.openSlots
+                : prev.settings.openSlots ?? [],
               rules: { ...prev.settings.rules, ...config.rules },
               weeklySchedule: config.weeklySchedule.length
                 ? config.weeklySchedule
@@ -243,10 +292,45 @@ export default function App() {
       },
     );
 
+    let serverHasGallery = false;
+    const unsubGallery = subscribeStudioGallery(
+      (remoteGallery, meta) => {
+        if (remoteGallery.length > 0) {
+          serverHasGallery = true;
+        } else if (meta.fromCache || !serverHasGallery) {
+          return;
+        }
+        setState((prev) => {
+          const localImageById = new Map(prev.gallery.map((g) => [g.id, g.image]));
+          const merged = remoteGallery.map((item) => ({
+            ...item,
+            image: localImageById.get(item.id),
+          }));
+          const next = { ...prev, gallery: merged };
+          salonRepo.saveState(next);
+          return next;
+        });
+      },
+      () => {
+        // Keep cached/local gallery if offline
+      },
+    );
+
+    const unsubMedia = subscribeStudioMedia(
+      (mediaMap) => {
+        setStudioMedia(mediaMap);
+      },
+      () => {
+        // Keep cached/local media if offline
+      },
+    );
+
     return () => {
       unsubServices();
       unsubConfig();
       unsubSlots();
+      unsubGallery();
+      unsubMedia();
     };
   }, []);
 
@@ -254,11 +338,14 @@ export default function App() {
   useEffect(() => {
     const unsubscribe = subscribeReviews(
       { isAdmin, uid: currentUser?.uid ?? '' },
-      (remoteReviews) => {
-        if (remoteReviews.length === 0) return;
+      (remoteReviews, meta) => {
+        if (remoteReviews.length === 0 && meta.fromCache) return;
         setState((prev) => {
-          const merged = mergeReviews(prev.reviews, remoteReviews);
-          const next = { ...prev, reviews: merged };
+          const nextReviews =
+            remoteReviews.length > 0
+              ? mergeReviews([], remoteReviews)
+              : [];
+          const next = { ...prev, reviews: nextReviews };
           salonRepo.saveState(next);
           return next;
         });
@@ -274,16 +361,39 @@ export default function App() {
   useEffect(() => {
     if (!authReady || !currentUser || !currentUser.emailVerified) {
       setRemoteBookings([]);
+      setBookingMediaById({});
+      setRemoteClients([]);
       return;
     }
-    const unsubscribe = subscribeStudioBookings(
+    const unsubBookings = subscribeStudioBookings(
       { isAdmin, uid: currentUser.uid },
       (list) => setRemoteBookings(list),
       () => {
         // Keep cached bookings if offline
       },
     );
-    return unsubscribe;
+    const unsubBookingMedia = subscribeStudioBookingMedia(
+      { isAdmin, uid: currentUser.uid },
+      (map) => setBookingMediaById(map),
+      () => {
+        // Keep cached inspiration photos if offline
+      },
+    );
+    const unsubClients = isAdmin
+      ? subscribeStudioClients(
+          (list) => setRemoteClients(list),
+          () => {
+            // Keep cached CRM clients if offline
+          },
+        )
+      : () => {
+          setRemoteClients([]);
+        };
+    return () => {
+      unsubBookings();
+      unsubBookingMedia();
+      unsubClients();
+    };
   }, [authReady, currentUser?.uid, currentUser?.emailVerified, isAdmin]);
 
   const handleVerificationConfirmed = async () => {
@@ -298,6 +408,8 @@ export default function App() {
     setAuthModalOpen(false);
     setPendingIntent(null);
     setRemoteBookings([]);
+    setBookingMediaById({});
+    setRemoteClients([]);
     setSearchQuery('');
     await signOut(auth);
   };
@@ -351,6 +463,12 @@ export default function App() {
     setActiveClientId(ownedBooking.clientId);
     if (currentUser?.emailVerified) {
       setRemoteBookings((prev) => [ownedBooking, ...prev.filter((b) => b.id !== ownedBooking.id)]);
+      if (ownedBooking.inspirationImage) {
+        setBookingMediaById((prev) => ({
+          ...prev,
+          [ownedBooking.id]: ownedBooking.inspirationImage!,
+        }));
+      }
       void createStudioBookingInFirestore(ownedBooking).catch((err) => {
         console.warn('Unable to sync booking to Firestore:', err);
       });
@@ -403,17 +521,19 @@ export default function App() {
   const mergedBookings = useMemo(() => {
     const byId = new Map<string, BookingRecord>();
     for (const b of state.bookings) {
-      byId.set(b.id, b);
+      const cloudInspo = bookingMediaById[b.id];
+      byId.set(b.id, cloudInspo ? { ...b, inspirationImage: cloudInspo } : b);
     }
     for (const rb of remoteBookings) {
       const local = byId.get(rb.id);
+      const inspo = bookingMediaById[rb.id] ?? local?.inspirationImage;
       byId.set(rb.id, {
         ...rb,
-        ...(local?.inspirationImage ? { inspirationImage: local.inspirationImage } : {}),
+        ...(inspo ? { inspirationImage: inspo } : {}),
       });
     }
     return Array.from(byId.values());
-  }, [state.bookings, remoteBookings]);
+  }, [state.bookings, remoteBookings, bookingMediaById]);
 
   const bookingsForAvailability = useMemo(() => {
     const byId = new Map<string, BookingRecord>();
@@ -461,9 +581,56 @@ export default function App() {
     [mergedBookings, currentUser?.uid, currentUser?.emailVerified],
   );
 
+  const effectiveSettings = useMemo(() => {
+    const hero = studioMedia[getStudioMediaId('hero', 'hero')]?.dataUrl;
+    const banner = studioMedia[getStudioMediaId('banner', 'banner')]?.dataUrl;
+    return {
+      ...state.settings,
+      heroImage: hero ?? state.settings.heroImage,
+      collectionBannerImage: banner ?? state.settings.collectionBannerImage,
+    };
+  }, [state.settings, studioMedia]);
+
+  const effectiveServices = useMemo(
+    () =>
+      state.services.map((srv) => {
+        const cloudImg = studioMedia[getStudioMediaId('service', srv.id)]?.dataUrl;
+        return cloudImg ? { ...srv, image: cloudImg } : srv;
+      }),
+    [state.services, studioMedia],
+  );
+
+  const effectiveGallery = useMemo(
+    () =>
+      state.gallery.map((item) => {
+        const cloudImg = studioMedia[getStudioMediaId('gallery', item.id)]?.dataUrl;
+        return cloudImg ? { ...item, image: cloudImg } : item;
+      }),
+    [state.gallery, studioMedia],
+  );
+
+  const derivedClients = useMemo(() => {
+    const byId = new Map<string, ClientCRM>();
+    for (const c of state.clients) {
+      byId.set(c.id, c);
+    }
+    // Authoritative Firestore CRM docs override local notes/loyalty/visits
+    for (const rc of remoteClients) {
+      byId.set(rc.id, rc);
+    }
+    return deriveClientsWithBookings(Array.from(byId.values()), mergedBookings);
+  }, [state.clients, remoteClients, mergedBookings]);
+
   const adminState = useMemo(
-    () => ({ ...state, bookings: mergedBookings }),
-    [state, mergedBookings],
+    () => ({
+      ...state,
+      settings: effectiveSettings,
+      services: effectiveServices,
+      gallery: effectiveGallery,
+      clients: derivedClients,
+      bookings: mergedBookings,
+    }),
+    [state, effectiveSettings, effectiveServices, effectiveGallery, derivedClients, mergedBookings],
   );
 
   const effectiveMode: AppMode = isAdmin ? mode : 'client';
@@ -489,6 +656,33 @@ export default function App() {
       nextState.blockedPeriods,
       nextState.addons,
     ).catch((err) => console.warn('Unable to sync studio config:', err));
+  };
+
+  const syncMedia = (kind: StudioMediaKind, targetId: string, dataUrl?: string) => {
+    if (!isAdmin || !currentUser?.emailVerified) return;
+    const mediaId = getStudioMediaId(kind, targetId);
+    setMediaSyncError(null);
+    if (dataUrl) {
+      setStudioMedia((prev) => ({
+        ...prev,
+        [mediaId]: { id: mediaId, kind, targetId, dataUrl },
+      }));
+      void saveStudioMediaToFirestore(kind, targetId, dataUrl).catch((err) => {
+        console.warn('Unable to sync studio media:', err);
+        setMediaSyncError(
+          'Impossible d’envoyer la photo en ligne. Essayez une image plus légère ou vérifiez votre connexion.',
+        );
+      });
+    } else {
+      setStudioMedia((prev) => {
+        const next = { ...prev };
+        delete next[mediaId];
+        return next;
+      });
+      void deleteStudioMediaFromFirestore(kind, targetId).catch((err) =>
+        console.warn('Unable to delete studio media:', err),
+      );
+    }
   };
 
   return (
@@ -675,13 +869,28 @@ export default function App() {
 
             {/* Main Content */}
             <main className="px-4 sm:px-8 pt-4 pb-8 min-h-[68vh]">
+              {mediaSyncError && isAdmin && (
+                <div
+                  role="alert"
+                  className="mb-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800 flex items-center justify-between gap-3"
+                >
+                  <span>{mediaSyncError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setMediaSyncError(null)}
+                    className="font-semibold text-red-700 hover:underline cursor-pointer shrink-0"
+                  >
+                    Fermer
+                  </button>
+                </div>
+              )}
               {effectiveMode === 'client' ? (
                 clientTab === 'catalog' ? (
                   <CatalogGalleryView
-                    settings={state.settings}
-                    services={state.services}
+                    settings={effectiveSettings}
+                    services={effectiveServices}
                     addons={state.addons}
-                    gallery={state.gallery}
+                    gallery={effectiveGallery}
                     reviews={state.reviews}
                     bookings={bookingsForAvailability}
                     hasEligibleBooking={hasEligibleBooking}
@@ -690,28 +899,38 @@ export default function App() {
                     onClearSearch={() => setSearchQuery('')}
                     onGoToLeaveReview={handleOpenAppointments}
                     onStartBooking={handleOpenBooking}
-                    onUpdateHeroImage={(dataUrl) =>
-                      setState(salonRepo.updateSettings(state, { heroImage: dataUrl }))
-                    }
-                    onUpdateCollectionBannerImage={(dataUrl) =>
+                    onUpdateHeroImage={(dataUrl) => {
+                      setState(salonRepo.updateSettings(state, { heroImage: dataUrl }));
+                      syncMedia('hero', 'hero', dataUrl);
+                    }}
+                    onUpdateCollectionBannerImage={(dataUrl) => {
                       setState(
                         salonRepo.updateSettings(state, { collectionBannerImage: dataUrl }),
-                      )
-                    }
+                      );
+                      syncMedia('banner', 'banner', dataUrl);
+                    }}
                     onUpdateGalleryImage={(itemId, dataUrl) => {
-                      const item = state.gallery.find((g) => g.id === itemId);
+                      const item = effectiveGallery.find((g) => g.id === itemId);
                       if (!item) return;
-                      setState(salonRepo.upsertGalleryItem(state, { ...item, image: dataUrl }));
+                      const updatedItem = { ...item, image: dataUrl };
+                      setState(salonRepo.upsertGalleryItem(state, updatedItem));
+                      if (isAdmin && currentUser?.emailVerified) {
+                        void saveStudioGalleryItemToFirestore(updatedItem).catch((err) =>
+                          console.warn('Unable to sync gallery item:', err),
+                        );
+                        syncMedia('gallery', itemId, dataUrl);
+                      }
                     }}
                     onUpdateServiceImage={(serviceId, dataUrl) => {
-                      const srv = state.services.find((s) => s.id === serviceId);
+                      const srv = effectiveServices.find((s) => s.id === serviceId);
                       if (!srv) return;
                       setState(salonRepo.upsertService(state, { ...srv, image: dataUrl }));
+                      syncMedia('service', serviceId, dataUrl);
                     }}
                   />
                 ) : (
                   <MyBookingsView
-                    settings={state.settings}
+                    settings={effectiveSettings}
                     bookings={clientOwnedBookings}
                     reviews={state.reviews}
                     authorUid={currentUser?.uid}
@@ -750,10 +969,11 @@ export default function App() {
                   onLock={() => void handleSignOut()}
                   onPublishCatalog={() =>
                     pushInitialStudioCatalog(
-                      state.services,
-                      state.settings,
+                      effectiveServices,
+                      effectiveSettings,
                       state.blockedPeriods,
                       state.addons,
+                      effectiveGallery,
                     )
                   }
                   onValidateBooking={(id) => {
@@ -786,6 +1006,106 @@ export default function App() {
                       setRemoteBookings((prev) => prev.map((b) => (b.id === id ? updated : b)));
                       void updateStudioBookingStatusInFirestore(id, 'completed').catch((err) =>
                         console.warn('Unable to complete booking:', err),
+                      );
+                      const updatedClient = next.clients.find((c) => c.id === updated.clientId);
+                      if (updatedClient && isAdmin && currentUser?.emailVerified) {
+                        setRemoteClients((prev) => [
+                          updatedClient,
+                          ...prev.filter((c) => c.id !== updatedClient.id),
+                        ]);
+                        void saveStudioClientToFirestore(updatedClient).catch((err) =>
+                          console.warn('Unable to sync client loyalty after completion:', err),
+                        );
+                      }
+                    }
+                  }}
+                  onCreateManualBooking={(payload: ManualBookingFormPayload) => {
+                    const { state: nextLocal, booking } = salonRepo.createBooking(adminState, {
+                      serviceId: payload.serviceId,
+                      addonIds: payload.addonIds,
+                      isModelRate: payload.isModelRate,
+                      date: payload.date,
+                      startTime: payload.startTime,
+                      clientName: payload.clientName,
+                      clientPhone: payload.clientPhone,
+                      clientInstagram: payload.clientInstagram,
+                      notes: payload.notes,
+                      applyLoyaltyReward: false,
+                    });
+                    const manualBooking: BookingRecord = {
+                      ...booking,
+                      ownerUid: currentUser?.uid,
+                      status: payload.status,
+                      depositAmount: payload.depositAmount,
+                      unlockedAddress:
+                        payload.status === 'confirmed'
+                          ? effectiveSettings.secretAddress
+                          : undefined,
+                    };
+                    const nextState: SalonState = {
+                      ...state,
+                      clients: nextLocal.clients,
+                      bookings: [manualBooking, ...state.bookings],
+                    };
+                    salonRepo.saveState(nextState);
+                    setState(nextState);
+                    if (isAdmin && currentUser?.emailVerified) {
+                      setRemoteBookings((prev) => [
+                        manualBooking,
+                        ...prev.filter((b) => b.id !== manualBooking.id),
+                      ]);
+                      void createStudioBookingInFirestore(manualBooking, {
+                        allowConfirmed: true,
+                      }).catch((err) =>
+                        console.warn('Unable to create manual booking in Firestore:', err),
+                      );
+                      const manualClient = nextLocal.clients.find(
+                        (c) => c.id === manualBooking.clientId,
+                      );
+                      if (manualClient) {
+                        setRemoteClients((prev) => [
+                          manualClient,
+                          ...prev.filter((c) => c.id !== manualClient.id),
+                        ]);
+                        void saveStudioClientToFirestore(manualClient).catch((err) =>
+                          console.warn('Unable to sync manual client to Firestore:', err),
+                        );
+                      }
+                    }
+                  }}
+                  onRescheduleBooking={(bookingId, newDate, newStartTime) => {
+                    const target = mergedBookings.find((b) => b.id === bookingId);
+                    if (!target) return;
+                    const endTime = minutesToTime(
+                      timeToMinutes(newStartTime) + target.totalDurationMin,
+                    );
+                    const updatedAt = new Date().toISOString();
+                    const nextState: SalonState = {
+                      ...state,
+                      bookings: state.bookings.map((b) =>
+                        b.id === bookingId
+                          ? { ...b, date: newDate, startTime: newStartTime, endTime, updatedAt }
+                          : b,
+                      ),
+                    };
+                    salonRepo.saveState(nextState);
+                    setState(nextState);
+                    setRemoteBookings((prev) =>
+                      prev.map((b) =>
+                        b.id === bookingId
+                          ? { ...b, date: newDate, startTime: newStartTime, endTime, updatedAt }
+                          : b,
+                      ),
+                    );
+                    if (isAdmin && currentUser?.emailVerified) {
+                      void rescheduleStudioBookingInFirestore(
+                        bookingId,
+                        newDate,
+                        newStartTime,
+                        endTime,
+                        target.status,
+                      ).catch((err) =>
+                        console.warn('Unable to reschedule booking in Firestore:', err),
                       );
                     }
                   }}
@@ -828,6 +1148,9 @@ export default function App() {
                       void saveStudioServiceToFirestore(saved).catch((err) =>
                         console.warn('Unable to sync service:', err),
                       );
+                      if (srv.image !== undefined) {
+                        syncMedia('service', saved.id, srv.image || undefined);
+                      }
                     }
                   }}
                   onDeleteService={(id) => {
@@ -835,9 +1158,11 @@ export default function App() {
                     void deleteStudioServiceFromFirestore(id).catch((err) =>
                       console.warn('Unable to delete service:', err),
                     );
+                    syncMedia('service', id, undefined);
                   }}
                   onDeleteCategory={(cat) => {
                     const servicesToRemove = state.services.filter((s) => s.category === cat);
+                    const galleryToRemove = state.gallery.filter((g) => g.category === cat);
                     const nextServices = state.services.filter((s) => s.category !== cat);
                     const nextGallery = state.gallery.filter((g) => g.category !== cat);
                     const currentCats =
@@ -861,6 +1186,13 @@ export default function App() {
                       void deleteStudioServiceFromFirestore(srv.id).catch((err) =>
                         console.warn('Unable to delete service:', err),
                       );
+                      syncMedia('service', srv.id, undefined);
+                    }
+                    for (const gal of galleryToRemove) {
+                      void deleteStudioGalleryItemFromFirestore(gal.id).catch((err) =>
+                        console.warn('Unable to delete gallery item:', err),
+                      );
+                      syncMedia('gallery', gal.id, undefined);
                     }
                   }}
                   onUpsertAddon={(addon) => {
@@ -873,19 +1205,78 @@ export default function App() {
                     setState(next);
                     syncConfig(next);
                   }}
-                  onUpsertGalleryItem={(item) =>
-                    setState(salonRepo.upsertGalleryItem(state, item))
-                  }
-                  onDeleteGalleryItem={(id) =>
-                    setState(salonRepo.deleteGalleryItem(state, id))
-                  }
-                  onUpdateClient={(clientId, patch) =>
-                    setState(salonRepo.updateClient(state, clientId, patch))
-                  }
+                  onUpsertGalleryItem={(item) => {
+                    const next = salonRepo.upsertGalleryItem(state, item);
+                    setState(next);
+                    const saved = item.id
+                      ? next.gallery.find((g) => g.id === item.id)
+                      : next.gallery[0];
+                    if (saved && isAdmin && currentUser?.emailVerified) {
+                      void saveStudioGalleryItemToFirestore(saved).catch((err) =>
+                        console.warn('Unable to sync gallery item:', err),
+                      );
+                      if (item.image !== undefined) {
+                        syncMedia('gallery', saved.id, item.image || undefined);
+                      }
+                    }
+                  }}
+                  onDeleteGalleryItem={(id) => {
+                    setState(salonRepo.deleteGalleryItem(state, id));
+                    if (isAdmin && currentUser?.emailVerified) {
+                      void deleteStudioGalleryItemFromFirestore(id).catch((err) =>
+                        console.warn('Unable to delete gallery item:', err),
+                      );
+                      syncMedia('gallery', id, undefined);
+                    }
+                  }}
+                  onUpdateClient={(clientId, patch) => {
+                    const baseClient =
+                      derivedClients.find((c) => c.id === clientId) ??
+                      state.clients.find((c) => c.id === clientId);
+                    if (!baseClient) return;
+                    const updatedClient: ClientCRM = { ...baseClient, ...patch };
+                    const existsInState = state.clients.some((c) => c.id === clientId);
+                    const nextBaseState = existsInState
+                      ? state
+                      : { ...state, clients: [baseClient, ...state.clients] };
+                    setState(salonRepo.updateClient(nextBaseState, clientId, patch));
+                    setRemoteClients((prev) => [
+                      updatedClient,
+                      ...prev.filter((c) => c.id !== clientId),
+                    ]);
+
+                    if (isAdmin && currentUser?.emailVerified) {
+                      const isNoteOnlyPatch =
+                        'privateNotes' in patch && !('loyaltyPoints' in patch);
+                      const existingTimer = clientNoteSaveTimerRef.current[clientId];
+                      if (existingTimer) {
+                        clearTimeout(existingTimer);
+                        delete clientNoteSaveTimerRef.current[clientId];
+                      }
+                      if (isNoteOnlyPatch) {
+                        clientNoteSaveTimerRef.current[clientId] = setTimeout(() => {
+                          delete clientNoteSaveTimerRef.current[clientId];
+                          void saveStudioClientToFirestore(updatedClient).catch((err) =>
+                            console.warn('Unable to save client note:', err),
+                          );
+                        }, 900);
+                      } else {
+                        void saveStudioClientToFirestore(updatedClient).catch((err) =>
+                          console.warn('Unable to save client CRM update:', err),
+                        );
+                      }
+                    }
+                  }}
                   onUpdateSettings={(patch) => {
                     const next = salonRepo.updateSettings(state, patch);
                     setState(next);
                     syncConfig(next);
+                    if ('heroImage' in patch) {
+                      syncMedia('hero', 'hero', patch.heroImage || undefined);
+                    }
+                    if ('collectionBannerImage' in patch) {
+                      syncMedia('banner', 'banner', patch.collectionBannerImage || undefined);
+                    }
                   }}
                   onToggleReviewVisible={(reviewId, nextVisible) =>
                     void handleUpdateReview(reviewId, { visible: nextVisible })
@@ -964,12 +1355,12 @@ export default function App() {
           <BookingTunnel
             open={bookingOpen}
             onClose={() => setBookingOpen(false)}
-            settings={state.settings}
-            services={state.services}
+            settings={effectiveSettings}
+            services={effectiveServices}
             addons={state.addons}
             blockedPeriods={state.blockedPeriods}
             bookings={bookingsForAvailability}
-            clients={state.clients}
+            clients={derivedClients}
             initialPreset={bookingPreset}
             defaultClient={{
               name: userProfile?.displayName || currentUser?.displayName || '',

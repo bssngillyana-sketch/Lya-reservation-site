@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Check, Copy, Instagram, MessageCircle } from 'lucide-react';
+import { Check, Copy, ExternalLink, Instagram, MessageCircle } from 'lucide-react';
 import { BookingRecord, StudioSettings } from '../../types/salon';
 import { buildDepositMessage, buildSmsHref } from '../../lib/depositMessage';
+import { sanitizePaymentLink } from '../../lib/bookingExtras';
 import {
   buildInstagramUrl,
   buildSnapchatUrl,
@@ -14,7 +15,15 @@ interface DepositMessageActionsProps {
     BookingRecord,
     'reference' | 'clientName' | 'serviceName' | 'date' | 'startTime' | 'depositAmount'
   >;
-  settings: Pick<StudioSettings, 'brandName' | 'instagramHandle' | 'snapchatHandle' | 'studioPhone'>;
+  settings: Pick<
+    StudioSettings,
+    | 'brandName'
+    | 'instagramHandle'
+    | 'snapchatHandle'
+    | 'studioPhone'
+    | 'paymentLink'
+    | 'paymentLinkLabel'
+  >;
   compact?: boolean;
 }
 
@@ -26,6 +35,10 @@ export function DepositMessageActions({
   const [copiedKey, setCopiedKey] = useState<'copy' | 'ig' | 'snap' | null>(null);
   const message = buildDepositMessage(booking, settings.brandName);
   const smsHref = buildSmsHref(message, settings.studioPhone);
+  const safePaymentUrl = sanitizePaymentLink(settings.paymentLink);
+  const paymentLabel =
+    settings.paymentLinkLabel?.trim() ||
+    `Payer l’acompte (${booking.depositAmount} €)`;
 
   const handleCopy = async (key: 'copy' | 'ig' | 'snap') => {
     try {
@@ -39,6 +52,17 @@ export function DepositMessageActions({
 
   return (
     <div className="space-y-2.5 text-left">
+      {safePaymentUrl && (
+        <a
+          href={safePaymentUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="w-full py-2.5 px-4 rounded-full bg-[#1D6B42] hover:bg-[#165534] text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors shadow-2xs"
+        >
+          <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+          <span>{paymentLabel}</span>
+        </a>
+      )}
       <div className="rounded-xl bg-white border border-black/8 p-3 space-y-2">
         <div className="flex items-center justify-between gap-2">
           <span className="text-[10px] uppercase tracking-[0.16em] text-zinc-500 font-medium">

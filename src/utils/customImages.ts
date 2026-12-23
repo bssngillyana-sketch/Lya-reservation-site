@@ -130,3 +130,97 @@ export function compressImageFile(
     reader.readAsDataURL(file);
   });
 }
+
+function renderImageToDataUrl(
+  img: HTMLImageElement,
+  maxDimension: number,
+  maxDataUrlChars: number,
+): string {
+  const qualitySteps = [0.82, 0.72, 0.62, 0.52, 0.42, 0.34];
+  let dim = Math.max(240, maxDimension);
+
+  for (let pass = 0; pass < 4; pass++) {
+    let { width, height } = img;
+    if (width > dim || height > dim) {
+      if (width >= height) {
+        height = Math.max(1, Math.round((height * dim) / width));
+        width = dim;
+      } else {
+        width = Math.max(1, Math.round((width * dim) / height));
+        height = dim;
+      }
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Erreur de traitement de l’image.');
+    }
+    ctx.drawImage(img, 0, 0, width, height);
+
+    for (const q of qualitySteps) {
+      const candidate = canvas.toDataURL('image/jpeg', q);
+      if (candidate.length <= maxDataUrlChars) {
+        return candidate;
+      }
+    }
+    dim = Math.max(240, Math.round(dim * 0.78));
+  }
+
+  throw new Error('Image trop volumineuse après compression. Essayez une photo plus légère.');
+}
+
+export function compressDataUrlForCloud(
+  dataUrl: string,
+  maxDimension = 900,
+  maxDataUrlChars = 320_000,
+): Promise<string> {
+  if (
+    dataUrl.length <= maxDataUrlChars &&
+    /^data:image\/(jpeg|jpg|png|webp);base64,/i.test(dataUrl)
+  ) {
+    return Promise.resolve(dataUrl);
+  }
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onerror = () => reject(new Error('Image invalide ou corrompue.'));
+    img.onload = () => {
+      try {
+        resolve(renderImageToDataUrl(img, maxDimension, maxDataUrlChars));
+      } catch (err) {
+        reject(err);
+      }
+    };
+    img.src = dataUrl;
+  });
+}
+
+export function compressImageForCloud(
+  file: File,
+  maxDimension = 900,
+  maxDataUrlChars = 320_000,
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (!file.type.startsWith('image/')) {
+      reject(new Error('Format non supporté. Choisissez une image JPG, PNG ou WebP.'));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Impossible de lire ce fichier.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Image invalide ou corrompue.'));
+      img.onload = () => {
+        try {
+          resolve(renderImageToDataUrl(img, maxDimension, maxDataUrlChars));
+        } catch (err) {
+          reject(err);
+        }
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+

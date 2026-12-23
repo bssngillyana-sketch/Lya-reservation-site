@@ -266,7 +266,9 @@ service cloud.firestore {
           'addressAreaHint', 'instagramHandle', 'snapchatHandle', 'studioPhone',
           'loyaltyTarget', 'loyaltyDiscountAmount', 'loyaltyRewardLabel',
           'slotIntervalMin', 'categories', 'launchOfferActive', 'launchOfferLabel',
-          'priceFilterThresholds', 'rules', 'weeklySchedule',
+          'priceFilterThresholds', 'paymentLink', 'paymentLinkLabel',
+          'manualSlotsOnly', 'openSlots',
+          'rules', 'weeklySchedule',
           'blockedPeriods', 'addons', 'updatedAt'
         ]) &&
         data.brandName is string && data.brandName.size() >= 1 && data.brandName.size() <= 80 &&
@@ -297,6 +299,21 @@ service cloud.firestore {
           data.priceFilterThresholds[1] is number &&
           data.priceFilterThresholds[1] >= 0 &&
           data.priceFilterThresholds[1] <= 2000
+        )) &&
+        (!('paymentLink' in data) || (
+          data.paymentLink is string &&
+          data.paymentLink.size() <= 300 &&
+          (data.paymentLink == '' || data.paymentLink.matches('^https://.*'))
+        )) &&
+        (!('paymentLinkLabel' in data) || (
+          data.paymentLinkLabel is string &&
+          data.paymentLinkLabel.size() <= 60
+        )) &&
+        (!('manualSlotsOnly' in data) || data.manualSlotsOnly is bool) &&
+        (!('openSlots' in data) || (
+          data.openSlots is list &&
+          data.openSlots.size() <= 300 &&
+          (data.openSlots.size() == 0 || data.openSlots[0] is map)
         )) &&
         data.rules is map &&
         data.weeklySchedule is list && data.weeklySchedule.size() <= 7 && (data.weeklySchedule.size() == 0 || data.weeklySchedule[0] is map) &&
@@ -373,6 +390,78 @@ service cloud.firestore {
         data.totalDurationMin is number && data.totalDurationMin >= 10 && data.totalDurationMin <= 480 &&
         isValidStudioBookingStatus(data.status) &&
         data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStudioGalleryItem(data, itemId) {
+      return data.keys().hasAll([
+          'id', 'title', 'category', 'caption', 'serviceId',
+          'addonIds', 'visible', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'category', 'caption', 'serviceId',
+          'addonIds', 'visible', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == itemId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+        data.caption is string && data.caption.size() <= 300 &&
+        data.serviceId is string && data.serviceId.size() <= 128 &&
+        data.addonIds is list && data.addonIds.size() <= 20 && (data.addonIds.size() == 0 || data.addonIds[0] is string) &&
+        data.visible is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStudioMedia(data, mediaId) {
+      return data.keys().hasAll([
+          'id', 'kind', 'targetId', 'dataUrl', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'kind', 'targetId', 'dataUrl', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == mediaId &&
+        data.kind in ['hero', 'banner', 'service', 'gallery'] &&
+        data.targetId is string && data.targetId.size() <= 128 &&
+        data.dataUrl is string && data.dataUrl.size() >= 30 && data.dataUrl.size() <= 450000 &&
+        data.dataUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$') &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStudioBookingMedia(data, bookingId) {
+      return data.keys().hasAll([
+          'bookingId', 'ownerUid', 'dataUrl', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'bookingId', 'ownerUid', 'dataUrl', 'createdAt'
+        ]) &&
+        isValidId(data.bookingId) &&
+        data.bookingId == bookingId &&
+        isValidId(data.ownerUid) &&
+        data.dataUrl is string && data.dataUrl.size() >= 30 && data.dataUrl.size() <= 450000 &&
+        data.dataUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$') &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidStudioClient(data, clientId) {
+      return data.keys().hasAll([
+          'id', 'name', 'phone', 'instagram', 'loyaltyPoints',
+          'completedVisits', 'privateNotes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'phone', 'instagram', 'loyaltyPoints',
+          'completedVisits', 'privateNotes', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == clientId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.phone is string && data.phone.size() <= 30 &&
+        data.instagram is string && data.instagram.size() <= 80 &&
+        data.loyaltyPoints is number && data.loyaltyPoints >= 0 && data.loyaltyPoints <= 1000 &&
+        data.completedVisits is number && data.completedVisits >= 0 && data.completedVisits <= 1000 &&
+        data.privateNotes is string && data.privateNotes.size() <= 1000 &&
+        data.createdAt is string && data.createdAt.size() <= 40 &&
         data.updatedAt is timestamp;
     }
 
@@ -676,11 +765,19 @@ service cloud.firestore {
         isValidId(bookingId) &&
         isValidStudioBooking(incoming(), bookingId) &&
         incoming().ownerUid == request.auth.uid &&
-        incoming().status == 'pending_deposit' &&
-        !('unlockedAddress' in incoming()) &&
-        !('declineReason' in incoming()) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
+        (
+          (
+            incoming().status == 'pending_deposit' &&
+            !('unlockedAddress' in incoming()) &&
+            !('declineReason' in incoming())
+          ) ||
+          (
+            isAdmin() &&
+            incoming().status in ['pending_deposit', 'confirmed']
+          )
+        ) &&
         existsAfter(/databases/$(database)/documents/studio_slots/$(bookingId));
 
       allow update: if isVerifiedUser() &&
@@ -694,11 +791,21 @@ service cloud.firestore {
           (
             isAdmin() &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'declineReason', 'unlockedAddress', 'changeRequest', 'updatedAt'
+              'status', 'date', 'startTime', 'endTime', 'declineReason', 'unlockedAddress', 'changeRequest', 'updatedAt'
             ]) &&
             (
-              incoming().status == existing().status ||
-              getAfter(/databases/$(database)/documents/studio_slots/$(bookingId)).data.status == incoming().status
+              (
+                incoming().status == existing().status &&
+                incoming().date == existing().date &&
+                incoming().startTime == existing().startTime &&
+                incoming().endTime == existing().endTime
+              ) ||
+              (
+                getAfter(/databases/$(database)/documents/studio_slots/$(bookingId)).data.status == incoming().status &&
+                getAfter(/databases/$(database)/documents/studio_slots/$(bookingId)).data.date == incoming().date &&
+                getAfter(/databases/$(database)/documents/studio_slots/$(bookingId)).data.startTime == incoming().startTime &&
+                getAfter(/databases/$(database)/documents/studio_slots/$(bookingId)).data.endTime == incoming().endTime
+              )
             )
           ) ||
           (
@@ -733,10 +840,82 @@ service cloud.firestore {
         incoming().bookingId == existing().bookingId &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
-        getAfter(/databases/$(database)/documents/studio_bookings/$(slotId)).data.status == incoming().status;
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'date', 'startTime', 'endTime', 'updatedAt'
+        ]) &&
+        getAfter(/databases/$(database)/documents/studio_bookings/$(slotId)).data.status == incoming().status &&
+        getAfter(/databases/$(database)/documents/studio_bookings/$(slotId)).data.date == incoming().date &&
+        getAfter(/databases/$(database)/documents/studio_bookings/$(slotId)).data.startTime == incoming().startTime &&
+        getAfter(/databases/$(database)/documents/studio_bookings/$(slotId)).data.endTime == incoming().endTime;
 
       allow delete: if isAdmin() && isValidId(slotId);
+    }
+
+    // Shared real-time gallery metadata (public read, admin-only write, zero PII)
+    match /studio_gallery/{itemId} {
+      allow get: if isValidId(itemId);
+      allow list: if true;
+      allow create: if isAdmin() &&
+        isValidId(itemId) &&
+        isValidStudioGalleryItem(incoming(), itemId) &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(itemId) &&
+        isValidStudioGalleryItem(incoming(), itemId) &&
+        incoming().id == existing().id &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(itemId);
+    }
+
+    // Shared compressed studio photos (public read, admin-only write, zero PII, safe image MIME regex)
+    match /studio_media/{mediaId} {
+      allow get: if isValidId(mediaId);
+      allow list: if true;
+      allow create: if isAdmin() &&
+        isValidId(mediaId) &&
+        isValidStudioMedia(incoming(), mediaId) &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(mediaId) &&
+        isValidStudioMedia(incoming(), mediaId) &&
+        incoming().id == existing().id &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(mediaId);
+    }
+
+    // Private client inspiration photos attached to bookings (strict owner or admin access)
+    match /studio_booking_media/{bookingId} {
+      allow get: if isVerifiedUser() &&
+        isValidId(bookingId) &&
+        (existing().ownerUid == request.auth.uid || isAdmin());
+
+      allow list: if isVerifiedUser() &&
+        (resource.data.ownerUid == request.auth.uid || isAdmin());
+
+      allow create: if isVerifiedUser() &&
+        isValidId(bookingId) &&
+        isValidStudioBookingMedia(incoming(), bookingId) &&
+        (incoming().ownerUid == request.auth.uid || isAdmin()) &&
+        incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(bookingId);
+    }
+
+    // Private admin-only CRM clients (notes privées et points fidélité synchronisés entre appareils)
+    match /studio_clients/{clientId} {
+      allow get: if isAdmin() && isValidId(clientId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() &&
+        isValidId(clientId) &&
+        isValidStudioClient(incoming(), clientId) &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(clientId) &&
+        isValidStudioClient(incoming(), clientId) &&
+        incoming().id == existing().id &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(clientId);
     }
   }
 }

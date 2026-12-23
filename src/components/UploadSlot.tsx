@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { Camera, ImagePlus, Trash2 } from 'lucide-react';
-import { compressImageFile } from '../utils/customImages';
+import { compressImageForCloud } from '../utils/customImages';
 
 interface UploadSlotProps {
   src?: string;
@@ -36,7 +36,7 @@ export function UploadSlot({
     setBusy(true);
     setError(null);
     try {
-      const dataUrl = await compressImageFile(file, maxDimension, 0.84);
+      const dataUrl = await compressImageForCloud(file, Math.min(maxDimension, 920), 320_000);
       onUpload(dataUrl);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur d’import');

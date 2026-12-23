@@ -68,6 +68,12 @@ export interface BlockedPeriod {
   reason: string;
 }
 
+export interface OpenSlot {
+  id: string;
+  date: string; // "YYYY-MM-DD"
+  startTime: string; // "HH:mm"
+}
+
 export interface ChangeRequest {
   type: 'reschedule' | 'cancel';
   message: string;
@@ -153,6 +159,10 @@ export interface StudioSettings {
   launchOfferActive?: boolean;
   launchOfferLabel?: string;
   priceFilterThresholds?: [number, number];
+  paymentLink?: string;
+  paymentLinkLabel?: string;
+  manualSlotsOnly?: boolean;
+  openSlots?: OpenSlot[];
   rules: SalonRules;
   weeklySchedule: WorkingDaySchedule[];
 }

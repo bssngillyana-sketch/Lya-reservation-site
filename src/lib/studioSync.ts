@@ -17,10 +17,14 @@ import {
   BookingRecord,
   BookingStatus,
   ChangeRequest,
+  ClientCRM,
+  GalleryItem,
+  OpenSlot,
   ServiceItem,
   StudioSettings,
   WorkingDaySchedule,
 } from '../types/salon';
+import { compressDataUrlForCloud } from '../utils/customImages';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 
 export interface StudioPublicConfig {
@@ -44,6 +48,10 @@ export interface StudioPublicConfig {
   launchOfferActive?: boolean;
   launchOfferLabel?: string;
   priceFilterThresholds?: [number, number];
+  paymentLink?: string;
+  paymentLinkLabel?: string;
+  manualSlotsOnly?: boolean;
+  openSlots?: OpenSlot[];
   rules: StudioSettings['rules'];
   weeklySchedule: WorkingDaySchedule[];
   blockedPeriods: BlockedPeriod[];
@@ -245,6 +253,32 @@ export function subscribeStudioConfig(
         ...(normalizeThresholdsPair(data.priceFilterThresholds)
           ? { priceFilterThresholds: normalizeThresholdsPair(data.priceFilterThresholds) }
           : {}),
+        ...(typeof data.paymentLink === 'string' &&
+        (data.paymentLink === '' || data.paymentLink.startsWith('https://'))
+          ? { paymentLink: data.paymentLink }
+          : {}),
+        ...(typeof data.paymentLinkLabel === 'string'
+          ? { paymentLinkLabel: data.paymentLinkLabel }
+          : {}),
+        ...(typeof data.manualSlotsOnly === 'boolean'
+          ? { manualSlotsOnly: data.manualSlotsOnly }
+          : {}),
+        ...(Array.isArray(data.openSlots)
+          ? {
+              openSlots: data.openSlots
+                .filter(
+                  (s): s is OpenSlot =>
+                    Boolean(
+                      s &&
+                        typeof s === 'object' &&
+                        typeof (s as OpenSlot).id === 'string' &&
+                        typeof (s as OpenSlot).date === 'string' &&
+                        typeof (s as OpenSlot).startTime === 'string',
+                    ),
+                )
+                .slice(0, 300),
+            }
+          : {}),
         rules: (data.rules ?? {}) as StudioSettings['rules'],
         weeklySchedule: Array.isArray(data.weeklySchedule)
           ? (data.weeklySchedule as WorkingDaySchedule[])
@@ -295,6 +329,20 @@ export async function saveStudioConfigToFirestore(
       launchOfferActive: Boolean(settings.launchOfferActive),
       launchOfferLabel: (settings.launchOfferLabel ?? 'Offre de lancement').trim().slice(0, 80),
       ...(safeThresholds ? { priceFilterThresholds: safeThresholds } : {}),
+      paymentLink:
+        settings.paymentLink && /^https:\/\/.+/i.test(settings.paymentLink.trim())
+          ? settings.paymentLink.trim().slice(0, 300)
+          : '',
+      paymentLinkLabel: (settings.paymentLinkLabel ?? '').trim().slice(0, 60),
+      manualSlotsOnly: settings.manualSlotsOnly !== false,
+      openSlots: (settings.openSlots ?? [])
+        .filter((s) => /^\d{4}-\d{2}-\d{2}$/.test(s.date) && /^\d{2}:\d{2}$/.test(s.startTime))
+        .slice(0, 300)
+        .map((s) => ({
+          id: VALID_ID(s.id),
+          date: s.date,
+          startTime: s.startTime,
+        })),
       rules: settings.rules,
       weeklySchedule: settings.weeklySchedule.slice(0, 7),
       blockedPeriods: blockedPeriods.slice(0, 80),
@@ -399,16 +447,21 @@ export function subscribeStudioBookings(
   );
 }
 
-export async function createStudioBookingInFirestore(booking: BookingRecord): Promise<void> {
+export async function createStudioBookingInFirestore(
+  booking: BookingRecord,
+  options?: { allowConfirmed?: boolean },
+): Promise<void> {
   const user = auth.currentUser;
   if (!user || !user.emailVerified) return;
   const safeId = VALID_ID(booking.id);
   const path = `studio_bookings/${safeId}`;
+  const targetStatus: BookingStatus =
+    options?.allowConfirmed && booking.status === 'confirmed' ? 'confirmed' : 'pending_deposit';
   try {
     const batch = writeBatch(db);
     const now = serverTimestamp();
 
-    batch.set(doc(db, 'studio_bookings', safeId), {
+    const bookingPayload: Record<string, unknown> = {
       id: safeId,
       reference: booking.reference.trim().slice(0, 24),
       ownerUid: user.uid,
@@ -432,10 +485,16 @@ export async function createStudioBookingInFirestore(booking: BookingRecord): Pr
       totalPrice: Math.min(3000, Math.max(0, Number(booking.totalPrice) || 0)),
       depositAmount: Math.min(500, Math.max(0, Number(booking.depositAmount) || 0)),
       notes: booking.notes.trim().slice(0, 400),
-      status: 'pending_deposit',
+      status: targetStatus,
       createdAt: now,
       updatedAt: now,
-    });
+    };
+
+    if (targetStatus === 'confirmed' && booking.unlockedAddress?.trim()) {
+      bookingPayload.unlockedAddress = booking.unlockedAddress.trim().slice(0, 240);
+    }
+
+    batch.set(doc(db, 'studio_bookings', safeId), bookingPayload);
 
     batch.set(doc(db, 'studio_slots', safeId), {
       bookingId: safeId,
@@ -443,14 +502,158 @@ export async function createStudioBookingInFirestore(booking: BookingRecord): Pr
       startTime: VALID_TIME(booking.startTime),
       endTime: VALID_TIME(booking.endTime),
       totalDurationMin: Math.min(480, Math.max(10, Math.round(booking.totalDurationMin || 60))),
-      status: 'pending_deposit',
+      status: targetStatus,
       createdAt: now,
       updatedAt: now,
     });
 
     await batch.commit();
+
+    if (booking.inspirationImage) {
+      await saveStudioBookingMediaToFirestore(safeId, booking.inspirationImage);
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function rescheduleStudioBookingInFirestore(
+  bookingId: string,
+  date: string,
+  startTime: string,
+  endTime: string,
+  currentStatus: BookingStatus,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return;
+  const safeId = VALID_ID(bookingId);
+  const path = `studio_bookings/${safeId}`;
+  try {
+    const batch = writeBatch(db);
+    const now = serverTimestamp();
+    const safeDate = VALID_DATE(date);
+    const safeStart = VALID_TIME(startTime);
+    const safeEnd = VALID_TIME(endTime);
+    batch.update(doc(db, 'studio_bookings', safeId), {
+      date: safeDate,
+      startTime: safeStart,
+      endTime: safeEnd,
+      status: currentStatus,
+      updatedAt: now,
+    });
+    batch.update(doc(db, 'studio_slots', safeId), {
+      date: safeDate,
+      startTime: safeStart,
+      endTime: safeEnd,
+      status: currentStatus,
+      updatedAt: now,
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export function subscribeStudioBookingMedia(
+  options: { isAdmin: boolean; uid: string },
+  onData: (mediaByBookingId: Record<string, string>) => void,
+  onError?: (err: unknown) => void,
+): () => void {
+  const baseRef = collection(db, 'studio_booking_media');
+  const q = options.isAdmin
+    ? query(baseRef, limit(100))
+    : query(baseRef, where('ownerUid', '==', options.uid), limit(50));
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const map: Record<string, string> = {};
+      for (const d of snapshot.docs) {
+        const data = d.data();
+        if (typeof data.dataUrl === 'string' && data.dataUrl.startsWith('data:image/')) {
+          const id = typeof data.bookingId === 'string' ? data.bookingId : d.id;
+          map[id] = data.dataUrl;
+        }
+      }
+      onData(map);
+    },
+    (error) => {
+      if (onError) onError(error);
+      else console.warn('studio_booking_media subscription error:', error);
+    },
+  );
+}
+
+export async function saveStudioBookingMediaToFirestore(
+  bookingId: string,
+  dataUrl: string,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return;
+  const safeId = VALID_ID(bookingId);
+  const path = `studio_booking_media/${safeId}`;
+  try {
+    const compressed = await compressDataUrlForCloud(dataUrl, 800, 320_000);
+    await setDoc(doc(db, 'studio_booking_media', safeId), {
+      bookingId: safeId,
+      ownerUid: user.uid,
+      dataUrl: compressed,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export function subscribeStudioClients(
+  onData: (clients: ClientCRM[]) => void,
+  onError?: (err: unknown) => void,
+): () => void {
+  const q = query(collection(db, 'studio_clients'), limit(200));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: ClientCRM[] = snapshot.docs.map((d) => {
+        const data = d.data();
+        return {
+          id: typeof data.id === 'string' ? data.id : d.id,
+          name: typeof data.name === 'string' ? data.name : 'Cliente',
+          phone: typeof data.phone === 'string' ? data.phone : '',
+          instagram: typeof data.instagram === 'string' ? data.instagram : '',
+          loyaltyPoints: typeof data.loyaltyPoints === 'number' ? data.loyaltyPoints : 0,
+          completedVisits: typeof data.completedVisits === 'number' ? data.completedVisits : 0,
+          privateNotes: typeof data.privateNotes === 'string' ? data.privateNotes : '',
+          createdAt: typeof data.createdAt === 'string' ? data.createdAt : new Date().toISOString(),
+        };
+      });
+      onData(list);
+    },
+    (error) => {
+      if (onError) onError(error);
+      else console.warn('studio_clients subscription error:', error);
+    },
+  );
+}
+
+export async function saveStudioClientToFirestore(client: ClientCRM): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return;
+  const safeId = VALID_ID(client.id);
+  const path = `studio_clients/${safeId}`;
+  try {
+    await setDoc(doc(db, 'studio_clients', safeId), {
+      id: safeId,
+      name: client.name.trim().slice(0, 100) || 'Cliente',
+      phone: (client.phone ?? '').trim().slice(0, 30),
+      instagram: (client.instagram ?? '').trim().slice(0, 80),
+      loyaltyPoints: Math.min(1000, Math.max(0, Math.round(Number(client.loyaltyPoints) || 0))),
+      completedVisits: Math.min(1000, Math.max(0, Math.round(Number(client.completedVisits) || 0))),
+      privateNotes: (client.privateNotes ?? '').slice(0, 1000),
+      createdAt: (client.createdAt || new Date().toISOString()).slice(0, 40),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
@@ -516,16 +719,199 @@ export async function submitStudioBookingChangeRequestInFirestore(
   }
 }
 
+export type StudioMediaKind = 'hero' | 'banner' | 'service' | 'gallery';
+
+export interface StudioMediaRecord {
+  id: string;
+  kind: StudioMediaKind;
+  targetId: string;
+  dataUrl: string;
+}
+
+export function getStudioMediaId(kind: StudioMediaKind, targetId = ''): string {
+  if (kind === 'hero') return 'hero';
+  if (kind === 'banner') return 'banner';
+  const prefix = kind === 'service' ? 'service_' : 'gallery_';
+  const safeTarget = VALID_ID(targetId).slice(0, 128 - prefix.length);
+  return `${prefix}${safeTarget}`;
+}
+
+export function subscribeStudioGallery(
+  onData: (items: GalleryItem[], meta: { fromCache: boolean }) => void,
+  onError?: (err: unknown) => void,
+): () => void {
+  const q = query(collection(db, 'studio_gallery'), limit(80));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: GalleryItem[] = snapshot.docs.map((d) => {
+        const data = d.data();
+        return {
+          id: typeof data.id === 'string' ? data.id : d.id,
+          title: typeof data.title === 'string' ? data.title : 'Réalisation',
+          category: typeof data.category === 'string' ? data.category : 'Gel-X',
+          caption: typeof data.caption === 'string' ? data.caption : '',
+          serviceId: typeof data.serviceId === 'string' ? data.serviceId : '',
+          addonIds: Array.isArray(data.addonIds)
+            ? data.addonIds.filter((x): x is string => typeof x === 'string')
+            : [],
+          visible: data.visible !== false,
+        };
+      });
+      onData(list, { fromCache: snapshot.metadata.fromCache });
+    },
+    (error) => {
+      if (onError) onError(error);
+      else console.warn('studio_gallery subscription error:', error);
+    },
+  );
+}
+
+export async function saveStudioGalleryItemToFirestore(item: GalleryItem): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return;
+  const safeId = VALID_ID(item.id);
+  const path = `studio_gallery/${safeId}`;
+  try {
+    await setDoc(doc(db, 'studio_gallery', safeId), {
+      id: safeId,
+      title: item.title.trim().slice(0, 120) || 'Réalisation',
+      category: item.category.trim().slice(0, 60) || 'Gel-X',
+      caption: (item.caption ?? '').trim().slice(0, 300),
+      serviceId: (item.serviceId ?? '').trim().slice(0, 128),
+      addonIds: (item.addonIds ?? [])
+        .filter((x): x is string => typeof x === 'string' && x.length > 0)
+        .slice(0, 20),
+      visible: item.visible !== false,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteStudioGalleryItemFromFirestore(itemId: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return;
+  const safeId = VALID_ID(itemId);
+  try {
+    await deleteDoc(doc(db, 'studio_gallery', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `studio_gallery/${safeId}`);
+  }
+}
+
+export function subscribeStudioMedia(
+  onData: (mediaMap: Record<string, StudioMediaRecord>, meta: { fromCache: boolean }) => void,
+  onError?: (err: unknown) => void,
+): () => void {
+  const q = query(collection(db, 'studio_media'), limit(120));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const map: Record<string, StudioMediaRecord> = {};
+      for (const d of snapshot.docs) {
+        const data = d.data();
+        if (typeof data.dataUrl !== 'string' || !data.dataUrl.startsWith('data:image/')) {
+          continue;
+        }
+        const id = typeof data.id === 'string' ? data.id : d.id;
+        const kind = (
+          data.kind === 'hero' ||
+          data.kind === 'banner' ||
+          data.kind === 'service' ||
+          data.kind === 'gallery'
+            ? data.kind
+            : 'gallery'
+        ) as StudioMediaKind;
+        map[id] = {
+          id,
+          kind,
+          targetId: typeof data.targetId === 'string' ? data.targetId : '',
+          dataUrl: data.dataUrl,
+        };
+      }
+      onData(map, { fromCache: snapshot.metadata.fromCache });
+    },
+    (error) => {
+      if (onError) onError(error);
+      else console.warn('studio_media subscription error:', error);
+    },
+  );
+}
+
+export async function saveStudioMediaToFirestore(
+  kind: StudioMediaKind,
+  targetId: string,
+  dataUrl: string,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return;
+  const safeId = getStudioMediaId(kind, targetId);
+  const path = `studio_media/${safeId}`;
+  try {
+    const compressed = await compressDataUrlForCloud(
+      dataUrl,
+      kind === 'hero' || kind === 'banner' ? 920 : 760,
+      320_000,
+    );
+    await setDoc(doc(db, 'studio_media', safeId), {
+      id: safeId,
+      kind,
+      targetId: targetId.trim().slice(0, 128),
+      dataUrl: compressed,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteStudioMediaFromFirestore(
+  kind: StudioMediaKind,
+  targetId = '',
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return;
+  const safeId = getStudioMediaId(kind, targetId);
+  try {
+    await deleteDoc(doc(db, 'studio_media', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `studio_media/${safeId}`);
+  }
+}
+
 export async function pushInitialStudioCatalog(
   services: ServiceItem[],
   settings: StudioSettings,
   blockedPeriods: BlockedPeriod[],
   addons: AddonOption[],
+  gallery?: GalleryItem[],
 ): Promise<void> {
   const user = auth.currentUser;
   if (!user || !user.emailVerified) return;
   await saveStudioConfigToFirestore(settings, blockedPeriods, addons);
+
+  if (settings.heroImage) {
+    await saveStudioMediaToFirestore('hero', 'hero', settings.heroImage);
+  }
+  if (settings.collectionBannerImage) {
+    await saveStudioMediaToFirestore('banner', 'banner', settings.collectionBannerImage);
+  }
+
   for (const srv of services.slice(0, 30)) {
     await saveStudioServiceToFirestore(srv);
+    if (srv.image) {
+      await saveStudioMediaToFirestore('service', srv.id, srv.image);
+    }
+  }
+
+  if (Array.isArray(gallery)) {
+    for (const item of gallery.slice(0, 50)) {
+      await saveStudioGalleryItemToFirestore(item);
+      if (item.image) {
+        await saveStudioMediaToFirestore('gallery', item.id, item.image);
+      }
+    }
   }
 }

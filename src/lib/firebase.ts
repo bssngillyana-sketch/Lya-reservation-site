@@ -252,7 +252,7 @@ function timestampToIso(value: unknown): string {
 
 export function subscribeReviews(
   options: { isAdmin: boolean; uid: string },
-  onData: (reviews: ReviewRecord[]) => void,
+  onData: (reviews: ReviewRecord[], meta: { fromCache: boolean }) => void,
   onError?: (err: unknown) => void,
 ): () => void {
   const path = 'reviews';
@@ -288,7 +288,7 @@ export function subscribeReviews(
           updatedAt: timestampToIso(data.updatedAt),
         };
       });
-      onData(list);
+      onData(list, { fromCache: snapshot.metadata.fromCache });
     },
     (error) => {
       if (onError) {

@@ -18,6 +18,23 @@ import { createSeedData } from './seedData';
 
 const STORAGE_KEY = 'art_by_lya_salon_state_v1';
 
+const DEMO_CLIENT_IDS = new Set(['cli-chloe', 'cli-ines', 'cli-lea']);
+const DEMO_BOOKING_IDS = new Set([
+  'bk-pending-1',
+  'bk-pending-2',
+  'bk-confirmed-1',
+  'bk-confirmed-2',
+  'bk-completed-1',
+  'bk-completed-2',
+]);
+const DEMO_REVIEW_IDS = new Set([
+  'rev-seed-1',
+  'rev-seed-2',
+  'rev-seed-3',
+  'rev-seed-4',
+  'rev-seed-5',
+]);
+
 /**
  * Interface de dépôt abstraite pour faciliter la migration future
  * vers Supabase ou Firebase sans modifier les composants React.
@@ -133,6 +150,21 @@ export class LocalStorageSalonRepository implements SalonRepository {
                   ),
                 ]
               : seed.settings.priceFilterThresholds,
+          manualSlotsOnly:
+            typeof parsed.settings?.manualSlotsOnly === 'boolean'
+              ? parsed.settings.manualSlotsOnly
+              : true,
+          openSlots: Array.isArray(parsed.settings?.openSlots)
+            ? parsed.settings.openSlots.filter(
+                (slot): slot is { id: string; date: string; startTime: string } =>
+                  Boolean(
+                    slot &&
+                      typeof slot.id === 'string' &&
+                      typeof slot.date === 'string' &&
+                      typeof slot.startTime === 'string',
+                  ),
+              )
+            : [],
           rules: {
             ...seed.settings.rules,
             ...(parsed.settings?.rules ?? {}),
@@ -146,9 +178,15 @@ export class LocalStorageSalonRepository implements SalonRepository {
         addons: Array.isArray(parsed.addons) ? parsed.addons : seed.addons,
         gallery: Array.isArray(parsed.gallery) ? parsed.gallery : seed.gallery,
         blockedPeriods: Array.isArray(parsed.blockedPeriods) ? parsed.blockedPeriods : seed.blockedPeriods,
-        clients: Array.isArray(parsed.clients) ? parsed.clients : seed.clients,
-        bookings: Array.isArray(parsed.bookings) ? parsed.bookings : seed.bookings,
-        reviews: Array.isArray(parsed.reviews) && parsed.reviews.length > 0 ? parsed.reviews : seed.reviews,
+        clients: Array.isArray(parsed.clients)
+          ? parsed.clients.filter((c) => !DEMO_CLIENT_IDS.has(c.id))
+          : [],
+        bookings: Array.isArray(parsed.bookings)
+          ? parsed.bookings.filter((b) => !DEMO_BOOKING_IDS.has(b.id))
+          : [],
+        reviews: Array.isArray(parsed.reviews)
+          ? parsed.reviews.filter((r) => !DEMO_REVIEW_IDS.has(r.id))
+          : [],
       };
     } catch {
       return createSeedData();

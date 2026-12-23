@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   BadgeCheck,
   Calendar,
+  CalendarPlus,
   Check,
   Clock,
   Lock,
@@ -23,6 +24,7 @@ import {
   computeClientLoyaltyPoints,
   filterClientOwnedBookings,
 } from '../../lib/depositMessage';
+import { downloadBookingIcs } from '../../lib/bookingExtras';
 import { StatusBadge } from '../StatusBadge';
 import { DepositMessageActions } from './DepositMessageActions';
 import { ReviewModal } from './ReviewModal';
@@ -252,7 +254,9 @@ export function MyBookingsView({
                         {formatPrice(bk.totalPrice)}
                       </p>
                       <p className="text-xs text-zinc-500">
-                        Acompte {formatPrice(bk.depositAmount)}
+                        {isConfirmed
+                          ? `Acompte reçu · Reste ${formatPrice(Math.max(0, bk.totalPrice - bk.depositAmount))}`
+                          : `Acompte ${formatPrice(bk.depositAmount)}`}
                       </p>
                     </div>
                   </div>
@@ -326,13 +330,23 @@ export function MyBookingsView({
 
                   <div className="pt-2 border-t border-black/6 flex flex-wrap items-center justify-between gap-2">
                     {!isRequesting ? (
-                      <button
-                        type="button"
-                        onClick={() => setRequestBookingId(bk.id)}
-                        className="text-xs font-medium text-zinc-600 hover:text-zinc-900 underline underline-offset-4 cursor-pointer"
-                      >
-                        Demander une modification ou annulation
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => downloadBookingIcs(bk, settings)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-black/12 bg-white hover:bg-[#FCF3F7] hover:border-[#D9A7BA] text-xs font-medium text-zinc-800 transition-colors cursor-pointer"
+                        >
+                          <CalendarPlus className="w-3.5 h-3.5 text-[#A95E76]" />
+                          <span>Ajouter au calendrier (.ics)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setRequestBookingId(bk.id)}
+                          className="text-xs font-medium text-zinc-600 hover:text-zinc-900 underline underline-offset-4 cursor-pointer"
+                        >
+                          Demander une modification ou annulation
+                        </button>
+                      </>
                     ) : (
                       <div className="w-full space-y-2.5 pt-1">
                         <div className="flex items-center gap-2">

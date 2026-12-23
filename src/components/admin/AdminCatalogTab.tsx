@@ -1436,6 +1436,37 @@ export function AdminCatalogTab({
             />
           </label>
 
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="block">
+              <span className="font-medium text-zinc-700">
+                Lien Lydia / PayPal (acompte, optionnel)
+              </span>
+              <input
+                type="url"
+                placeholder="https://paypal.me/... ou https://lydia-app.com/..."
+                value={settings.paymentLink ?? ''}
+                onChange={(e) => {
+                  onUpdateSettings({ paymentLink: e.target.value });
+                  notifySaved();
+                }}
+                className="mt-1 w-full rounded-xl border border-black/12 px-3 py-2"
+              />
+            </label>
+            <label className="block">
+              <span className="font-medium text-zinc-700">Texte du bouton de paiement</span>
+              <input
+                type="text"
+                placeholder="Payer l’acompte sur Lydia / PayPal"
+                value={settings.paymentLinkLabel ?? ''}
+                onChange={(e) => {
+                  onUpdateSettings({ paymentLinkLabel: e.target.value });
+                  notifySaved();
+                }}
+                className="mt-1 w-full rounded-xl border border-black/12 px-3 py-2"
+              />
+            </label>
+          </div>
+
           <label className="block">
             <span className="font-medium text-zinc-700">Politique retard</span>
             <textarea

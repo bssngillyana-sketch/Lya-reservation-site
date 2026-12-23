@@ -32,6 +32,8 @@ import {
   getAvailableSlotsForDate,
   isDateClosedOrFull,
 } from '../../lib/availability';
+import { downloadBookingIcs } from '../../lib/bookingExtras';
+import { buildInstagramUrl } from '../SocialLinks';
 import { UploadSlot } from '../UploadSlot';
 
 interface BookingTunnelProps {
@@ -183,6 +185,9 @@ export function BookingTunnel({
       : 0;
   const totalPrice = Math.max(0, subtotalPrice - discountAmount);
 
+  const manualSlotsOnly = settings.manualSlotsOnly !== false;
+  const openSlots = useMemo(() => settings.openSlots ?? [], [settings.openSlots]);
+
   const monthCells = useMemo(() => {
     const raw = buildMonthGrid(viewYear, viewMonth);
     return raw.map((cell) => {
@@ -196,6 +201,8 @@ export function BookingTunnel({
         blockedPeriods,
         bookings,
         slotIntervalMin: settings.slotIntervalMin,
+        openSlots,
+        manualSlotsOnly,
       });
       return { ...cell, ...status, isPast: false };
     });
@@ -208,6 +215,8 @@ export function BookingTunnel({
     settings.slotIntervalMin,
     blockedPeriods,
     bookings,
+    openSlots,
+    manualSlotsOnly,
   ]);
 
   const isViewingCurrentMonth =
@@ -225,7 +234,7 @@ export function BookingTunnel({
     setViewMonth(d.getMonth());
   };
 
-  // Auto-select first open day when entering step 4
+  // Auto-select first open day when entering step 4 (jumping to next open month if needed)
   useEffect(() => {
     if (step !== 4) return;
     if (selectedDate && selectedDate >= todayISO) {
@@ -236,6 +245,8 @@ export function BookingTunnel({
         blockedPeriods,
         bookings,
         slotIntervalMin: settings.slotIntervalMin,
+        openSlots,
+        manualSlotsOnly,
       });
       if (currentOk.length > 0) return;
     }
@@ -243,6 +254,24 @@ export function BookingTunnel({
     if (firstAvailable) {
       setSelectedDate(firstAvailable.dateISO);
       setSelectedTime('');
+      return;
+    }
+    if (manualSlotsOnly && openSlots.length > 0) {
+      const nextSlot = [...openSlots]
+        .filter((s) => s.date >= todayISO)
+        .sort((a, b) => a.date.localeCompare(b.date))[0];
+      if (nextSlot) {
+        const nextDateObj = new Date(`${nextSlot.date}T12:00:00`);
+        if (
+          nextDateObj.getFullYear() !== viewYear ||
+          nextDateObj.getMonth() !== viewMonth
+        ) {
+          setViewYear(nextDateObj.getFullYear());
+          setViewMonth(nextDateObj.getMonth());
+          setSelectedDate(nextSlot.date);
+          setSelectedTime('');
+        }
+      }
     }
   }, [
     step,
@@ -254,6 +283,10 @@ export function BookingTunnel({
     settings.slotIntervalMin,
     blockedPeriods,
     bookings,
+    openSlots,
+    manualSlotsOnly,
+    viewYear,
+    viewMonth,
   ]);
 
   const availableSlots = useMemo(() => {
@@ -265,8 +298,19 @@ export function BookingTunnel({
       blockedPeriods,
       bookings,
       slotIntervalMin: settings.slotIntervalMin,
+      openSlots,
+      manualSlotsOnly,
     });
-  }, [selectedDate, totalDurationMin, settings.weeklySchedule, settings.slotIntervalMin, blockedPeriods, bookings]);
+  }, [
+    selectedDate,
+    totalDurationMin,
+    settings.weeklySchedule,
+    settings.slotIntervalMin,
+    blockedPeriods,
+    bookings,
+    openSlots,
+    manualSlotsOnly,
+  ]);
 
   const toggleAddon = (id: string) => {
     setAddonIds((prev) =>
@@ -759,7 +803,7 @@ export function BookingTunnel({
                       </span>
                       <span className="inline-flex items-center gap-1.5">
                         <span className="w-1.5 h-1.5 rounded-full bg-zinc-300" />
-                        Fermé ou complet
+                        Indisponible
                       </span>
                     </div>
                   </div>
@@ -776,9 +820,25 @@ export function BookingTunnel({
                     </div>
 
                     {availableSlots.length === 0 ? (
-                      <div className="p-6 text-center text-xs text-zinc-500">
-                        Aucun créneau disponible sur cette journée pour une durée de{' '}
-                        {formatDuration(totalDurationMin)}. Essayez une autre date.
+                      <div className="p-6 text-center text-xs text-zinc-500 space-y-3">
+                        <p>
+                          {manualSlotsOnly &&
+                          !openSlots.some((s) => s.date === selectedDate)
+                            ? 'Aucun créneau ouvert pour le moment sur cette date. Les prochaines disponibilités sont publiées ici par le studio.'
+                            : `Aucun créneau disponible sur cette journée pour une durée de ${formatDuration(
+                                totalDurationMin,
+                              )}. Essayez une autre date.`}
+                        </p>
+                        {settings.instagramHandle && (
+                          <a
+                            href={buildInstagramUrl(settings.instagramHandle)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-[#EBCAD8] bg-[#FCF4F7] text-[#8F425D] text-xs font-medium hover:bg-[#F7E5EE]"
+                          >
+                            Me demander un créneau sur Instagram
+                          </a>
+                        )}
                       </div>
                     ) : (
                       <div className="divide-y divide-black/6">
@@ -1028,11 +1088,22 @@ export function BookingTunnel({
                       </button>
                     </div>
 
-                    <div className="pt-3 border-t border-black/6 flex items-center justify-between text-xs text-zinc-600">
+                    <div className="pt-3 border-t border-black/6 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-600">
                       <span>Total prestation ({formatDuration(createdBooking.totalDurationMin)})</span>
                       <span className="font-semibold text-zinc-900 tabular-nums">
                         {formatPrice(createdBooking.totalPrice)}
                       </span>
+                    </div>
+
+                    <div className="pt-2 flex justify-start">
+                      <button
+                        type="button"
+                        onClick={() => downloadBookingIcs(createdBooking, settings)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-black/12 bg-white hover:bg-[#FCF3F7] hover:border-[#D9A7BA] text-xs font-medium text-zinc-800 transition-colors cursor-pointer"
+                      >
+                        <Calendar className="w-3.5 h-3.5 text-[#A95E76]" />
+                        <span>Ajouter au calendrier (.ics)</span>
+                      </button>
                     </div>
                   </div>
 
